@@ -1,90 +1,152 @@
 import sys
-from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (
-    QApplication,
-    QMainWindow,
-    QTableView,
-    QHeaderView,
-    QAbstractItemView,
-    QVBoxLayout,
-    QHBoxLayout,
-    QFormLayout,
-    QGroupBox,
-    QWidget,
-    QLineEdit,
-    QComboBox,
-    QCheckBox,
-    QPushButton,
-    QMessageBox,
-)
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GObject, Gtk
 
 
-class ModeloTaboa(QAbstractTableModel):
+class FilaRexistroV1Completa(GObject.Object):
+    """Fila de datos compatible con Gio.ListStore y Gtk.ColumnView."""
+
+    def __init__(self, valores):
+        super().__init__()
+        self.valores = list(valores)
+
+
+class ModeloTaboa(GObject.Object):
+    """Adaptación de ModeloTaboa (PyQt6) a GTK 4 con borrado por DNI."""
+
     def __init__(self, datos):
         super().__init__()
-        self._datos = datos
+        self._datos = [list(fila) for fila in datos]
+        self.store = Gio.ListStore(item_type=FilaRexistroV1Completa)
 
-    def rowCount(self, index=QModelIndex()):
+        self._css_provider = Gtk.CssProvider()
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                self._css_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+
+        for fila in self._datos:
+            self.store.append(FilaRexistroV1Completa(fila))
+
+        self._refrescar_estilos()
+
+    def rowCount(self, _index=None):
         return len(self._datos)
 
-    def columnCount(self, index=QModelIndex()):
-        return len(self._datos[0])
+    def columnCount(self, _index=None):
+        return len(self._datos[0]) if self._datos else 0
 
-    def data(self, index, role):
-        fila, columna = index.row(), index.column()
-        valor = self._datos[fila][columna]
-
-        if role == Qt.ItemDataRole.BackgroundRole and fila > 0:
+    def _color_celda(self, fila, columna):
+        if fila > 0 and len(self._datos[fila]) > 2:
             xenero = self._datos[fila][2]
             if xenero == "Muller":
-                return QColor("#FFC0CB")
-            elif xenero == "Home":
-                return QColor("#ADD8E6")
-
-        if isinstance(valor, bool):
-            if role == Qt.ItemDataRole.CheckStateRole:
-                return Qt.CheckState.Checked if valor else Qt.CheckState.Unchecked
-            return None
-
-        if role == Qt.ItemDataRole.DisplayRole:
-            return valor
-
+                return "#FFC0CB"
+            if xenero == "Home":
+                return "#ADD8E6"
         return None
 
-    def flags(self, index):
-        if isinstance(self._datos[index.row()][index.column()], bool):
-            return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable
-        return Qt.ItemFlag.ItemIsEnabled
+    def _refrescar_estilos(self):
+        reglas = []
+        for f in range(self.rowCount()):
+            for c in range(self.columnCount()):
+                color = self._color_celda(f, c)
+                if color:
+                    reglas.append(f".celda_{f}_{c} {{ background-color: {color}; }}")
+        self._css_provider.load_from_string("\n".join(reglas))
 
-    def setData(self, index, value, role):
-        if role == Qt.ItemDataRole.CheckStateRole and isinstance(self._datos[index.row()][index.column()], bool):
-            self._datos[index.row()][index.column()] = (value == Qt.CheckState.Checked.value)
-            self.dataChanged.emit(index, index)
-            return True
-        return False
+    def _aplicar_clase_celda(self, widget, fila, col):
+        for css_class in list(widget.get_css_classes()):
+            if css_class.startswith("celda_"):
+                widget.remove_css_class(css_class)
+        if self._color_celda(fila, col):
+            widget.add_css_class(f"celda_{fila}_{col}")
+
+    def crear_columna(self, col_idx, titulo=None):
+        factory = Gtk.SignalListItemFactory()
+
+        def setup(_factory, list_item):
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            box.set_halign(Gtk.Align.CENTER)
+
+            check = Gtk.CheckButton()
+            label = Gtk.Label(xalign=0.5)
+            label.set_hexpand(True)
+
+            box.append(check)
+            box.append(label)
+            list_item.set_child(box)
+
+        def bind(_factory, list_item):
+            pos = list_item.get_position()
+            box = list_item.get_child()
+            check = box.get_first_child()
+            label = check.get_next_sibling()
+
+            prev_handler = getattr(check, "_handler_id", None)
+            if prev_handler is not None and check.handler_is_connected(prev_handler):
+                check.disconnect(prev_handler)
+                check._handler_id = None
+
+            self._aplicar_clase_celda(box, pos, col_idx)
+
+            fila_datos = self._datos[pos]
+            valor = fila_datos[col_idx] if col_idx < len(fila_datos) else ""
+
+            if isinstance(valor, bool):
+                label.set_visible(False)
+                check.set_visible(True)
+                check.set_active(valor)
+
+                def on_toggled(btn):
+                    idx_actual = list_item.get_position()
+                    estado = bool(btn.get_active())
+                    self._datos[idx_actual][col_idx] = estado
+                    item = self.store.get_item(idx_actual)
+                    if item is not None:
+                        item.valores[col_idx] = estado
+                    self._refrescar_estilos()
+                    self._aplicar_clase_celda(box, idx_actual, col_idx)
+
+                check._handler_id = check.connect("toggled", on_toggled)
+            else:
+                check.set_visible(False)
+                label.set_visible(True)
+                label.set_text(str(valor))
+
+        factory.connect("setup", setup)
+        factory.connect("bind", bind)
+
+        col = Gtk.ColumnViewColumn(title=titulo or f"Col {col_idx}", factory=factory)
+        col.set_expand(True)
+        return col
 
     def engadir_fila(self, nova_fila):
-        pos = len(self._datos)
-        self.beginInsertRows(QModelIndex(), pos, pos)
-        self._datos.append(nova_fila)
-        self.endInsertRows()
+        fila_copia = list(nova_fila)
+        self._datos.append(fila_copia)
+        self.store.append(FilaRexistroV1Completa(fila_copia))
+        self._refrescar_estilos()
 
     def eliminar_por_dni(self, dni):
+        dni_buscado = dni.lower()
         for fila in range(1, len(self._datos)):
-            if self._datos[fila][1].lower() == dni.lower():
-                self.beginRemoveRows(QModelIndex(), fila, fila)
+            if str(self._datos[fila][1]).lower() == dni_buscado:
                 del self._datos[fila]
-                self.endRemoveRows()
+                self.store.remove(fila)
+                self._refrescar_estilos()
                 return True
         return False
 
 
-class FiestraPrincipal(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("V1: Xestión en Pantalla Única")
-        self.resize(540, 460)
+class FiestraPrincipal(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("V1: Xestión en Pantalla Única (GTK 4)")
+        self.set_default_size(560, 480)
 
         datos = [
             ["Nome", "Dni", "Xenero", "Falecido"],
@@ -94,91 +156,143 @@ class FiestraPrincipal(QMainWindow):
         ]
 
         self.modelo = ModeloTaboa(datos)
-        caixaV = QVBoxLayout()
+        caixaV = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        caixaV.set_margin_top(12)
+        caixaV.set_margin_bottom(12)
+        caixaV.set_margin_start(12)
+        caixaV.set_margin_end(12)
 
         # Tabla ajustada al ancho
-        self.tvwTaboa = QTableView()
-        self.tvwTaboa.setModel(self.modelo)
-        self.tvwTaboa.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.tvwTaboa.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        caixaV.addWidget(self.tvwTaboa)
+        selection = Gtk.NoSelection(model=self.modelo.store)
+        self.tvwTaboa = Gtk.ColumnView(model=selection)
+        self.tvwTaboa.set_vexpand(True)
+
+        for col_idx in range(self.modelo.columnCount()):
+            self.tvwTaboa.append_column(
+                self.modelo.crear_columna(col_idx, f"Columna {col_idx + 1}")
+            )
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(self.tvwTaboa)
+        caixaV.append(scroller)
 
         # Grupo Eliminar
-        grupoEliminar = QGroupBox("Eliminar Rexistro")
-        caixaEliminar = QHBoxLayout()
-        self.txtEliminarDni = QLineEdit()
-        self.txtEliminarDni.setPlaceholderText("Escribe o DNI a eliminar...")
-        self.txtEliminarDni.returnPressed.connect(self.eliminar_rexistro)
+        grupoEliminar = Gtk.Frame(label="Eliminar Rexistro")
+        caixaEliminar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        caixaEliminar.set_margin_top(8)
+        caixaEliminar.set_margin_bottom(8)
+        caixaEliminar.set_margin_start(8)
+        caixaEliminar.set_margin_end(8)
 
-        self.btnEliminar = QPushButton("Eliminar")
-        self.btnEliminar.clicked.connect(self.eliminar_rexistro)
+        self.txtEliminarDni = Gtk.Entry()
+        self.txtEliminarDni.set_placeholder_text("Escribe o DNI a eliminar...")
+        self.txtEliminarDni.set_hexpand(True)
+        self.txtEliminarDni.connect("activate", self.eliminar_rexistro)
 
-        caixaEliminar.addWidget(self.txtEliminarDni)
-        caixaEliminar.addWidget(self.btnEliminar)
-        grupoEliminar.setLayout(caixaEliminar)
-        caixaV.addWidget(grupoEliminar)
+        self.btnEliminar = Gtk.Button(label="Eliminar")
+        self.btnEliminar.connect("clicked", self.eliminar_rexistro)
+
+        caixaEliminar.append(self.txtEliminarDni)
+        caixaEliminar.append(self.btnEliminar)
+        grupoEliminar.set_child(caixaEliminar)
+        caixaV.append(grupoEliminar)
 
         # Grupo Formulario
-        grupoForm = QGroupBox("Novo Rexistro")
-        layoutForm = QVBoxLayout()
-        formulario = QFormLayout()
+        grupoForm = Gtk.Frame(label="Novo Rexistro")
+        layoutForm = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        layoutForm.set_margin_top(10)
+        layoutForm.set_margin_bottom(10)
+        layoutForm.set_margin_start(10)
+        layoutForm.set_margin_end(10)
 
-        self.txtNome = QLineEdit()
-        self.txtDni = QLineEdit()
-        self.cmbXenero = QComboBox()
-        self.cmbXenero.addItems(["Muller", "Home"])
-        self.chkFalecido = QCheckBox()
+        formulario = Gtk.Grid(column_spacing=10, row_spacing=8)
 
-        formulario.addRow("Nome:", self.txtNome)
-        formulario.addRow("DNI:", self.txtDni)
-        formulario.addRow("Xénero:", self.cmbXenero)
-        formulario.addRow("Falecido:", self.chkFalecido)
-        layoutForm.addLayout(formulario)
+        self.txtNome = Gtk.Entry()
+        self.txtNome.set_hexpand(True)
+        self.txtDni = Gtk.Entry()
+        self.txtDni.set_hexpand(True)
+        self.cmbXenero = Gtk.ComboBoxText()
+        self.cmbXenero.append_text("Muller")
+        self.cmbXenero.append_text("Home")
+        self.cmbXenero.set_active(0)
+        self.chkFalecido = Gtk.CheckButton()
 
-        caixaBotons = QHBoxLayout()
-        self.btnAceptar = QPushButton("Aceptar")
-        self.btnCancelar = QPushButton("Cancelar")
-        self.btnAceptar.clicked.connect(self.gardar_datos)
-        self.btnCancelar.clicked.connect(self.limpar_formulario)
+        formulario.attach(Gtk.Label(label="Nome:", xalign=0), 0, 0, 1, 1)
+        formulario.attach(self.txtNome, 1, 0, 1, 1)
 
-        caixaBotons.addWidget(self.btnAceptar)
-        caixaBotons.addWidget(self.btnCancelar)
-        layoutForm.addLayout(caixaBotons)
-        grupoForm.setLayout(layoutForm)
-        caixaV.addWidget(grupoForm)
+        formulario.attach(Gtk.Label(label="DNI:", xalign=0), 0, 1, 1, 1)
+        formulario.attach(self.txtDni, 1, 1, 1, 1)
 
-        contedor = QWidget()
-        contedor.setLayout(caixaV)
-        self.setCentralWidget(contedor)
-        self.show()
+        formulario.attach(Gtk.Label(label="Xénero:", xalign=0), 0, 2, 1, 1)
+        formulario.attach(self.cmbXenero, 1, 2, 1, 1)
 
-    def gardar_datos(self):
-        nome = self.txtNome.text().strip()
-        dni = self.txtDni.text().strip()
+        formulario.attach(Gtk.Label(label="Falecido:", xalign=0), 0, 3, 1, 1)
+        formulario.attach(self.chkFalecido, 1, 3, 1, 1)
+
+        layoutForm.append(formulario)
+
+        caixaBotons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btnAceptar = Gtk.Button(label="Aceptar")
+        self.btnCancelar = Gtk.Button(label="Cancelar")
+        self.btnAceptar.set_hexpand(True)
+        self.btnCancelar.set_hexpand(True)
+
+        self.btnAceptar.connect("clicked", self.gardar_datos)
+        self.btnCancelar.connect("clicked", self.limpar_formulario)
+
+        caixaBotons.append(self.btnAceptar)
+        caixaBotons.append(self.btnCancelar)
+        layoutForm.append(caixaBotons)
+        grupoForm.set_child(layoutForm)
+        caixaV.append(grupoForm)
+
+        self.set_child(caixaV)
+
+    def _mostrar_aviso(self, titulo, mensaxe):
+        dialog = Gtk.AlertDialog(message=titulo)
+        dialog.set_detail(mensaxe)
+        dialog.show(self)
+
+    def gardar_datos(self, _boton):
+        nome = self.txtNome.get_text().strip()
+        dni = self.txtDni.get_text().strip()
         if not nome or not dni:
-            QMessageBox.warning(self, "Aviso", "Cubre Nome e DNI.")
+            self._mostrar_aviso("Aviso", "Cubre Nome e DNI.")
             return
-        self.modelo.engadir_fila([nome, dni, self.cmbXenero.currentText(), self.chkFalecido.isChecked()])
+
+        xenero = self.cmbXenero.get_active_text() or ""
+        self.modelo.engadir_fila([nome, dni, xenero, self.chkFalecido.get_active()])
         self.limpar_formulario()
 
-    def limpar_formulario(self):
-        self.txtNome.clear()
-        self.txtDni.clear()
-        self.cmbXenero.setCurrentIndex(0)
-        self.chkFalecido.setChecked(False)
-        self.txtNome.setFocus()
+    def limpar_formulario(self, _boton=None):
+        self.txtNome.set_text("")
+        self.txtDni.set_text("")
+        self.cmbXenero.set_active(0)
+        self.chkFalecido.set_active(False)
+        self.txtNome.grab_focus()
 
-    def eliminar_rexistro(self):
-        dni = self.txtEliminarDni.text().strip()
+    def eliminar_rexistro(self, _widget=None):
+        dni = self.txtEliminarDni.get_text().strip()
         if not dni:
             return
         if self.modelo.eliminar_por_dni(dni):
-            self.txtEliminarDni.clear()
+            self.txtEliminarDni.set_text("")
         else:
-            QMessageBox.warning(self, "Erro", "DNI non atopado.")
+            self._mostrar_aviso("Erro", "DNI non atopado.")
+
+
+class AplicacionV1Completa(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="es.examen.v1completa.gtk4")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = FiestraPrincipal(self)
+        win.present()
 
 
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    fiestra = FiestraPrincipal()
-    app.exec()
+    app = AplicacionV1Completa()
+    sys.exit(app.run(sys.argv))

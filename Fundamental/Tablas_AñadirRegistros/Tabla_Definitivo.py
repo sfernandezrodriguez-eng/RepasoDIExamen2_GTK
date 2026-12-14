@@ -1,107 +1,162 @@
 import sys
-from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (
-    QApplication,
-    QMainWindow,
-    QTableView,
-    QHeaderView,
-    QAbstractItemView,
-    QVBoxLayout,
-    QHBoxLayout,
-    QGridLayout,
-    QGroupBox,
-    QWidget,
-    QLineEdit,
-    QComboBox,
-    QCheckBox,
-    QPushButton,
-    QMessageBox,
-    QLabel,
-    QButtonGroup,
-)
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GObject, Gtk
 
 
-class ModeloTaboa(QAbstractTableModel):
+class FilaModos(GObject.Object):
+    """Fila de datos compatible con Gio.ListStore y Gtk.ColumnView."""
+
+    def __init__(self, valores):
+        super().__init__()
+        self.valores = list(valores)
+
+
+class ModeloTaboa(GObject.Object):
+    """Adaptación de ModeloTaboa (PyQt6) a GTK 4 con añadir, modificar y borrar."""
+
     def __init__(self, datos):
         super().__init__()
-        self._datos = datos
+        self._datos = [list(fila) for fila in datos]
+        self.store = Gio.ListStore(item_type=FilaModos)
 
-    def rowCount(self, index=QModelIndex()):
+        self._css_provider = Gtk.CssProvider()
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                self._css_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+
+        for fila in self._datos:
+            self.store.append(FilaModos(fila))
+
+        self._refrescar_estilos()
+
+    def rowCount(self, _index=None):
         return len(self._datos)
 
-    def columnCount(self, index=QModelIndex()):
-        return len(self._datos[0])
+    def columnCount(self, _index=None):
+        return len(self._datos[0]) if self._datos else 0
 
-    def data(self, index, role):
-        fila, columna = index.row(), index.column()
-        valor = self._datos[fila][columna]
-
-        if role == Qt.ItemDataRole.BackgroundRole and fila > 0:
+    def _color_celda(self, fila, _columna):
+        if fila > 0 and len(self._datos[fila]) > 2:
             xenero = self._datos[fila][2]
             if xenero == "Muller":
-                return QColor("#FFC0CB")
-            elif xenero == "Home":
-                return QColor("#ADD8E6")
-
-        if isinstance(valor, bool):
-            if role == Qt.ItemDataRole.CheckStateRole:
-                return Qt.CheckState.Checked if valor else Qt.CheckState.Unchecked
-            return None
-
-        if role == Qt.ItemDataRole.DisplayRole:
-            return valor
-
+                return "#FFC0CB"
+            if xenero == "Home":
+                return "#ADD8E6"
         return None
 
-    def flags(self, index):
-        # La fila 0 (cabecera) no debe ser seleccionable
-        if index.row() == 0:
-            return Qt.ItemFlag.ItemIsEnabled
+    def _refrescar_estilos(self):
+        reglas = []
+        for f in range(self.rowCount()):
+            for c in range(self.columnCount()):
+                color = self._color_celda(f, c)
+                if color:
+                    reglas.append(f".celda_{f}_{c} {{ background-color: {color}; }}")
+        self._css_provider.load_from_string("\n".join(reglas))
 
-        base_flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
-        if isinstance(self._datos[index.row()][index.column()], bool):
-            return base_flags | Qt.ItemFlag.ItemIsUserCheckable
-        return base_flags
+    def _aplicar_clase_celda(self, widget, fila, col):
+        for css_class in list(widget.get_css_classes()):
+            if css_class.startswith("celda_"):
+                widget.remove_css_class(css_class)
+        if self._color_celda(fila, col):
+            widget.add_css_class(f"celda_{fila}_{col}")
 
-    def setData(self, index, value, role):
-        if (
-            role == Qt.ItemDataRole.CheckStateRole
-            and isinstance(self._datos[index.row()][index.column()], bool)
-        ):
-            self._datos[index.row()][index.column()] = value == Qt.CheckState.Checked.value
-            self.dataChanged.emit(index, index)
-            return True
-        return False
+    def crear_columna(self, col_idx, titulo=None):
+        factory = Gtk.SignalListItemFactory()
+
+        def setup(_factory, list_item):
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            box.set_halign(Gtk.Align.CENTER)
+
+            check = Gtk.CheckButton()
+            label = Gtk.Label(xalign=0.5)
+            label.set_hexpand(True)
+
+            box.append(check)
+            box.append(label)
+            list_item.set_child(box)
+
+        def bind(_factory, list_item):
+            pos = list_item.get_position()
+            box = list_item.get_child()
+            check = box.get_first_child()
+            label = check.get_next_sibling()
+
+            prev_handler = getattr(check, "_handler_id", None)
+            if prev_handler is not None and check.handler_is_connected(prev_handler):
+                check.disconnect(prev_handler)
+                check._handler_id = None
+
+            self._aplicar_clase_celda(box, pos, col_idx)
+
+            fila_datos = self._datos[pos]
+            valor = fila_datos[col_idx] if col_idx < len(fila_datos) else ""
+
+            if isinstance(valor, bool):
+                label.set_visible(False)
+                check.set_visible(True)
+                check.set_active(valor)
+
+                def on_toggled(btn):
+                    idx_actual = list_item.get_position()
+                    estado = bool(btn.get_active())
+                    self._datos[idx_actual][col_idx] = estado
+                    item = self.store.get_item(idx_actual)
+                    if item is not None:
+                        item.valores[col_idx] = estado
+                    self._refrescar_estilos()
+                    self._aplicar_clase_celda(box, idx_actual, col_idx)
+
+                check._handler_id = check.connect("toggled", on_toggled)
+            else:
+                check.set_visible(False)
+                label.set_visible(True)
+                label.set_text(str(valor))
+
+        factory.connect("setup", setup)
+        factory.connect("bind", bind)
+
+        col = Gtk.ColumnViewColumn(title=titulo or f"Col {col_idx}", factory=factory)
+        col.set_expand(True)
+        return col
 
     def engadir_fila(self, nova_fila):
-        pos = len(self._datos)
-        self.beginInsertRows(QModelIndex(), pos, pos)
-        self._datos.append(nova_fila)
-        self.endInsertRows()
+        fila_copia = list(nova_fila)
+        self._datos.append(fila_copia)
+        self.store.append(FilaModos(fila_copia))
+        self._refrescar_estilos()
 
     def modificar_fila(self, fila, novos_datos):
         if 0 < fila < len(self._datos):
-            self._datos[fila] = novos_datos
-            top_left = self.index(fila, 0)
-            bottom_right = self.index(fila, self.columnCount() - 1)
-            self.dataChanged.emit(top_left, bottom_right)
+            fila_copia = list(novos_datos)
+            self._datos[fila] = fila_copia
+            item = self.store.get_item(fila)
+            if item is not None:
+                item.valores = list(fila_copia)
+            self.store.splice(fila, 1, [FilaModos(fila_copia)])
+            self._refrescar_estilos()
 
     def eliminar_fila(self, fila):
         if 0 < fila < len(self._datos):
-            self.beginRemoveRows(QModelIndex(), fila, fila)
             del self._datos[fila]
-            self.endRemoveRows()
+            self.store.remove(fila)
+            self._refrescar_estilos()
 
 
-class FiestraPrincipal(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("V2: Xestión por Modos")
-        self.resize(560, 480)
+class FiestraPrincipal(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("V2: Xestión por Modos (GTK 4)")
+        self.set_default_size(580, 500)
 
         self.modo_actual = None  # "novo", "modificar", "borrar" o None
         self.fila_seleccionada = None
+        self._actualizando_modos = False
 
         datos = [
             ["Nome", "Dni", "Xenero", "Falecido"],
@@ -111,90 +166,133 @@ class FiestraPrincipal(QMainWindow):
         ]
 
         self.modelo = ModeloTaboa(datos)
-        caixaV = QVBoxLayout()
+        caixaV = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        caixaV.set_margin_top(12)
+        caixaV.set_margin_bottom(12)
+        caixaV.set_margin_start(12)
+        caixaV.set_margin_end(12)
 
         # 1. Tabla superior
-        self.tvwTaboa = QTableView()
-        self.tvwTaboa.setModel(self.modelo)
-        self.tvwTaboa.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.tvwTaboa.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.tvwTaboa.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.tvwTaboa.clicked.connect(self.al_seleccionar_fila)
-        caixaV.addWidget(self.tvwTaboa)
+        self.selection_model = Gtk.SingleSelection(model=self.modelo.store)
+        self.selection_model.set_autoselect(False)
+        self.selection_model.connect("selection-changed", self._on_seleccion_cambiada)
 
-        # 2. Botones de selección de modo (según boceto)
-        caixaModos = QHBoxLayout()
-        self.btnModoNovo = QPushButton("Novo Usuario")
-        self.btnModoModificar = QPushButton("Modificar")
-        self.btnModoBorrar = QPushButton("Borrar")
+        self.tvwTaboa = Gtk.ColumnView(model=self.selection_model)
+        self.tvwTaboa.set_vexpand(True)
 
-        self.grupoBotonsModo = QButtonGroup(self)
-        self.grupoBotonsModo.setExclusive(True)
+        for col_idx in range(self.modelo.columnCount()):
+            self.tvwTaboa.append_column(
+                self.modelo.crear_columna(col_idx, f"Columna {col_idx + 1}")
+            )
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(self.tvwTaboa)
+        caixaV.append(scroller)
+
+        # 2. Botones de selección de modo (excluyentes)
+        caixaModos = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btnModoNovo = Gtk.ToggleButton(label="Novo Usuario")
+        self.btnModoModificar = Gtk.ToggleButton(label="Modificar")
+        self.btnModoBorrar = Gtk.ToggleButton(label="Borrar")
+
+        self.btnModoModificar.set_group(self.btnModoNovo)
+        self.btnModoBorrar.set_group(self.btnModoNovo)
 
         for btn in (self.btnModoNovo, self.btnModoModificar, self.btnModoBorrar):
-            btn.setCheckable(True)
-            self.grupoBotonsModo.addButton(btn)
-            caixaModos.addWidget(btn)
+            btn.set_active(False)
+            btn.set_hexpand(True)
+            caixaModos.append(btn)
 
-        self.btnModoNovo.clicked.connect(lambda: self.cambiar_modo("novo"))
-        self.btnModoModificar.clicked.connect(lambda: self.cambiar_modo("modificar"))
-        self.btnModoBorrar.clicked.connect(lambda: self.cambiar_modo("borrar"))
+        self.btnModoNovo.connect("toggled", lambda b: self._on_modo_toggled(b, "novo"))
+        self.btnModoModificar.connect("toggled", lambda b: self._on_modo_toggled(b, "modificar"))
+        self.btnModoBorrar.connect("toggled", lambda b: self._on_modo_toggled(b, "borrar"))
 
-        caixaV.addLayout(caixaModos)
+        caixaV.append(caixaModos)
 
-        # 3. Etiqueta indicadora de modo (según boceto: "Modo: ...")
-        self.lblModo = QLabel("Modo: Ningún modo seleccionado")
-        self.lblModo.setStyleSheet("font-weight: bold; margin-top: 4px;")
-        caixaV.addWidget(self.lblModo)
+        # 3. Etiqueta indicadora de modo
+        self.lblModo = Gtk.Label(label="Modo: Ningún modo seleccionado", xalign=0)
+        self.lblModo.add_css_class("modo-titulo")
+        caixaV.append(self.lblModo)
 
-        # 4. Formulario inferior (disposición según boceto)
-        self.grupoForm = QGroupBox()
-        layoutForm = QVBoxLayout()
-        grid = QGridLayout()
+        self._modo_css = Gtk.CssProvider()
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                self._modo_css,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+            self._modo_css.load_from_string(
+                ".modo-titulo { font-weight: bold; margin-top: 4px; }"
+            )
 
-        self.txtNome = QLineEdit()
-        self.txtDni = QLineEdit()
-        self.cmbXenero = QComboBox()
-        self.cmbXenero.addItems(["Muller", "Home"])
-        self.chkFalecido = QCheckBox("Falecido")
+        # 4. Formulario inferior
+        self.grupoForm = Gtk.Frame()
+        layoutForm = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        layoutForm.set_margin_top(10)
+        layoutForm.set_margin_bottom(10)
+        layoutForm.set_margin_start(10)
+        layoutForm.set_margin_end(10)
 
-        grid.addWidget(QLabel("Nome:"), 0, 0)
-        grid.addWidget(self.txtNome, 0, 1, 1, 2)
+        grid = Gtk.Grid(column_spacing=10, row_spacing=8)
 
-        grid.addWidget(QLabel("DNI:"), 1, 0)
-        grid.addWidget(self.txtDni, 1, 1, 1, 2)
+        self.txtNome = Gtk.Entry()
+        self.txtNome.set_hexpand(True)
+        self.txtDni = Gtk.Entry()
+        self.txtDni.set_hexpand(True)
+        self.cmbXenero = Gtk.ComboBoxText()
+        self.cmbXenero.append_text("Muller")
+        self.cmbXenero.append_text("Home")
+        self.cmbXenero.set_active(0)
+        self.chkFalecido = Gtk.CheckButton(label="Falecido")
 
-        grid.addWidget(QLabel("Xénero:"), 2, 0)
-        grid.addWidget(self.cmbXenero, 2, 1)
-        grid.addWidget(self.chkFalecido, 2, 2)
+        grid.attach(Gtk.Label(label="Nome:", xalign=0), 0, 0, 1, 1)
+        grid.attach(self.txtNome, 1, 0, 2, 1)
 
-        layoutForm.addLayout(grid)
+        grid.attach(Gtk.Label(label="DNI:", xalign=0), 0, 1, 1, 1)
+        grid.attach(self.txtDni, 1, 1, 2, 1)
 
-        caixaBotons = QHBoxLayout()
-        self.btnAceptar = QPushButton("Aceptar")
-        self.btnCancelar = QPushButton("Cancelar")
-        self.btnAceptar.clicked.connect(self.executar_accion)
-        self.btnCancelar.clicked.connect(self.cancelar_accion)
+        grid.attach(Gtk.Label(label="Xénero:", xalign=0), 0, 2, 1, 1)
+        grid.attach(self.cmbXenero, 1, 2, 1, 1)
+        grid.attach(self.chkFalecido, 2, 2, 1, 1)
 
-        caixaBotons.addWidget(self.btnAceptar)
-        caixaBotons.addWidget(self.btnCancelar)
-        layoutForm.addLayout(caixaBotons)
+        layoutForm.append(grid)
 
-        self.grupoForm.setLayout(layoutForm)
-        caixaV.addWidget(self.grupoForm)
+        caixaBotons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btnAceptar = Gtk.Button(label="Aceptar")
+        self.btnCancelar = Gtk.Button(label="Cancelar")
+        self.btnAceptar.set_hexpand(True)
+        self.btnCancelar.set_hexpand(True)
 
-        contedor = QWidget()
-        contedor.setLayout(caixaV)
-        self.setCentralWidget(contedor)
+        self.btnAceptar.connect("clicked", self.executar_accion)
+        self.btnCancelar.connect("clicked", self.cancelar_accion)
+
+        caixaBotons.append(self.btnAceptar)
+        caixaBotons.append(self.btnCancelar)
+        layoutForm.append(caixaBotons)
+
+        self.grupoForm.set_child(layoutForm)
+        caixaV.append(self.grupoForm)
+
+        self.set_child(caixaV)
 
         # Estado inicial bloqueado hasta elegir modo
         self.actualizar_estado_controles()
-        self.show()
+
+    def _on_modo_toggled(self, boton, modo):
+        if self._actualizando_modos:
+            return
+        if boton.get_active():
+            self.cambiar_modo(modo)
+
+    def _limpiar_seleccion_tabla(self):
+        self.selection_model.unselect_all()
 
     def cambiar_modo(self, modo):
         self.modo_actual = modo
         self.fila_seleccionada = None
-        self.tvwTaboa.clearSelection()
+        self._limpiar_seleccion_tabla()
         self.limpar_formulario()
 
         textos_modo = {
@@ -202,49 +300,51 @@ class FiestraPrincipal(QMainWindow):
             "modificar": "Modo: Modificar (selecciona unha fila na táboa)",
             "borrar": "Modo: Borrar (selecciona unha fila na táboa)",
         }
-        self.lblModo.setText(textos_modo[modo])
+        self.lblModo.set_text(textos_modo[modo])
         self.actualizar_estado_controles()
 
         if modo == "novo":
-            self.txtNome.setFocus()
+            self.txtNome.grab_focus()
 
     def actualizar_estado_controles(self):
-        # Sin modo seleccionado: todo deshabilitado
         if self.modo_actual is None:
             self.set_campos_habilitados(False)
-            self.btnAceptar.setEnabled(False)
-            self.btnCancelar.setEnabled(False)
+            self.btnAceptar.set_sensitive(False)
+            self.btnCancelar.set_sensitive(False)
             return
 
-        # Modo Novo: campos y botones activos
         if self.modo_actual == "novo":
             self.set_campos_habilitados(True)
-            self.btnAceptar.setEnabled(True)
-            self.btnCancelar.setEnabled(True)
+            self.btnAceptar.set_sensitive(True)
+            self.btnCancelar.set_sensitive(True)
 
-        # Modo Modificar: activo solo cuando hay fila elegida
         elif self.modo_actual == "modificar":
             ten_fila = self.fila_seleccionada is not None
             self.set_campos_habilitados(ten_fila)
-            self.btnAceptar.setEnabled(ten_fila)
-            self.btnCancelar.setEnabled(ten_fila)
+            self.btnAceptar.set_sensitive(ten_fila)
+            self.btnCancelar.set_sensitive(ten_fila)
 
-        # Modo Borrar: campos de solo lectura para visualizar, aceptar activo al elegir fila
         elif self.modo_actual == "borrar":
             ten_fila = self.fila_seleccionada is not None
             self.set_campos_habilitados(False)
-            self.btnAceptar.setEnabled(ten_fila)
-            self.btnCancelar.setEnabled(ten_fila)
+            self.btnAceptar.set_sensitive(ten_fila)
+            self.btnCancelar.set_sensitive(ten_fila)
 
     def set_campos_habilitados(self, estado):
-        self.txtNome.setEnabled(estado)
-        self.txtDni.setEnabled(estado)
-        self.cmbXenero.setEnabled(estado)
-        self.chkFalecido.setEnabled(estado)
+        activo = bool(estado)
+        self.txtNome.set_sensitive(activo)
+        self.txtDni.set_sensitive(activo)
+        self.cmbXenero.set_sensitive(activo)
+        self.chkFalecido.set_sensitive(activo)
 
-    def al_seleccionar_fila(self, index):
-        fila = index.row()
-        if fila == 0:  # Ignorar cabecera
+    def _on_seleccion_cambiada(self, selection_model, _pos, _n_items):
+        pos = selection_model.get_selected()
+        if pos == Gtk.INVALID_LIST_POSITION or pos == 0:
+            return
+        self.al_seleccionar_fila(pos)
+
+    def al_seleccionar_fila(self, fila):
+        if fila == 0:
             return
 
         if self.modo_actual in ("modificar", "borrar"):
@@ -254,33 +354,41 @@ class FiestraPrincipal(QMainWindow):
 
     def cargar_datos_fila(self, fila):
         datos_fila = self.modelo._datos[fila]
-        self.txtNome.setText(datos_fila[0])
-        self.txtDni.setText(datos_fila[1])
-        self.cmbXenero.setCurrentText(datos_fila[2])
-        self.chkFalecido.setChecked(datos_fila[3])
+        self.txtNome.set_text(str(datos_fila[0]))
+        self.txtDni.set_text(str(datos_fila[1]))
+        xenero = str(datos_fila[2])
+        self.cmbXenero.set_active(0 if xenero == "Muller" else (1 if xenero == "Home" else 0))
+        self.chkFalecido.set_active(bool(datos_fila[3]))
 
-    def executar_accion(self):
+    def _mostrar_aviso(self, titulo, mensaxe):
+        dialog = Gtk.AlertDialog(message=titulo)
+        dialog.set_detail(mensaxe)
+        dialog.show(self)
+
+    def executar_accion(self, _boton):
         if self.modo_actual == "novo":
-            nome = self.txtNome.text().strip()
-            dni = self.txtDni.text().strip()
+            nome = self.txtNome.get_text().strip()
+            dni = self.txtDni.get_text().strip()
             if not nome or not dni:
-                QMessageBox.warning(self, "Aviso", "Cubre Nome e DNI.")
+                self._mostrar_aviso("Aviso", "Cubre Nome e DNI.")
                 return
+            xenero = self.cmbXenero.get_active_text() or "Muller"
             self.modelo.engadir_fila(
-                [nome, dni, self.cmbXenero.currentText(), self.chkFalecido.isChecked()]
+                [nome, dni, xenero, self.chkFalecido.get_active()]
             )
             self.limpar_formulario()
-            self.txtNome.setFocus()
+            self.txtNome.grab_focus()
 
         elif self.modo_actual == "modificar" and self.fila_seleccionada is not None:
-            nome = self.txtNome.text().strip()
-            dni = self.txtDni.text().strip()
+            nome = self.txtNome.get_text().strip()
+            dni = self.txtDni.get_text().strip()
             if not nome or not dni:
-                QMessageBox.warning(self, "Aviso", "Cubre Nome e DNI.")
+                self._mostrar_aviso("Aviso", "Cubre Nome e DNI.")
                 return
+            xenero = self.cmbXenero.get_active_text() or "Muller"
             self.modelo.modificar_fila(
                 self.fila_seleccionada,
-                [nome, dni, self.cmbXenero.currentText(), self.chkFalecido.isChecked()],
+                [nome, dni, xenero, self.chkFalecido.get_active()],
             )
             self.limpar_seleccion_e_formulario()
 
@@ -288,81 +396,37 @@ class FiestraPrincipal(QMainWindow):
             self.modelo.eliminar_fila(self.fila_seleccionada)
             self.limpar_seleccion_e_formulario()
 
-    def cancelar_accion(self):
-        # Si estaba modificando, al limpiar y deseleccionar no se guarda ningún cambio en el modelo
+    def cancelar_accion(self, _boton):
         if self.modo_actual == "novo":
             self.limpar_formulario()
-            self.txtNome.setFocus()
+            self.txtNome.grab_focus()
         elif self.modo_actual in ("modificar", "borrar"):
             self.limpar_seleccion_e_formulario()
 
     def limpar_seleccion_e_formulario(self):
         self.fila_seleccionada = None
-        self.tvwTaboa.clearSelection()
+        self._limpiar_seleccion_tabla()
         self.limpar_formulario()
         self.actualizar_estado_controles()
 
     def limpar_formulario(self):
-        self.txtNome.clear()
-        self.txtDni.clear()
-        self.cmbXenero.setCurrentIndex(0)
-        self.chkFalecido.setChecked(False)
+        self.txtNome.set_text("")
+        self.txtDni.set_text("")
+        self.cmbXenero.set_active(0)
+        self.chkFalecido.set_active(False)
+
+
+class AplicacionModos(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="es.examen.modos.gtk4")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = FiestraPrincipal(self)
+        win.present()
 
 
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    fiestra = FiestraPrincipal()
-    app.exec()
-
-
-
-    """1. Si quieres añadir, quitar o cambiar campos (ej. añadir "Teléfono" o cambiar "Nome"):
-    Los datos iniciales (FiestraPrincipal.__init__): Añade el nombre de la columna en la fila 0 de la lista datos y el valor por defecto en el resto de filas (ej. ["Nome", "Dni", "Xenero", "Falecido", "Teléfono"]).
-    La interfaz (FiestraPrincipal.__init__): Crea el nuevo widget (ej. self.txtTelefono = QLineEdit()) y añádelo al grid indicando su fila y columna con grid.addWidget(...).
-    El control de bloqueo (set_campos_habilitados): Añade self.txtTelefono.setEnabled(estado) para que el campo se active o desactive automáticamente según el modo.
-    Carga y limpieza (cargar_datos_fila y limpar_formulario):
-        En cargar_datos_fila: lee la nueva posición de la lista (self.txtTelefono.setText(datos_fila[4])).
-        En limpar_formulario: vacía el campo (self.txtTelefono.clear()).   
-    Guardado (executar_accion): Incluye el valor del nuevo campo dentro de las listas que se pasan a self.modelo.engadir_fila([...]) y self.modelo.modificar_fila(...)
-    
-    
-2. Si quieres añadir un nuevo modo (ej. "Consultar" o "Duplicar"):
-    El botón (FiestraPrincipal.__init__): Crea el nuevo QPushButton, añádelo al bucle for btn in (...) para que sea checkable y entre en self.grupoBotonsModo, y conecta su clic con lambda: self.cambiar_modo("nuevo_modo").
-    El texto informativo (cambiar_modo): Añade la clave "nuevo_modo": "Modo: ..." en el diccionario textos_modo.
-    El bloqueo de controles (actualizar_estado_controles): Añade un elif self.modo_actual == "nuevo_modo": indicando si los campos del formulario deben estar editables (True o False) y cuándo se activan Aceptar y Cancelar.
-    La selección en la tabla (al_seleccionar_fila): Si el nuevo modo necesita cargar datos al pinchar una fila de la tabla, añádelo a la condición if self.modo_actual in ("modificar", "borrar", "nuevo_modo"):.
-    La acción final (executar_accion y cancelar_accion): Añade un elif self.modo_actual == "nuevo_modo": en ambos métodos para programar qué debe ocurrir al pulsar Aceptar y qué debe limpiarse al pulsar Cancelar."""
-
-
-    """Cambiar color en fila:
-    
-    if role == Qt.ItemDataRole.BackgroundRole and fila > 0:
-    xenero = self._datos[fila][2]
-    falecido = self._datos[fila][3]
-
-    if falecido:  # Ejemplo: si está fallecido, toda la fila gris
-        return QColor("#D3D3D3")
-    elif xenero == "Muller":
-        return QColor("#FFC0CB")
-    elif xenero == "Home":
-        return QColor("#ADD8E6")
-        
-        
-        Cambiar color en algo especifico:
-        # Ejemplo: pintar SOLO la celda del DNI (columna 1) en amarillo
-if role == Qt.ItemDataRole.BackgroundRole and fila > 0 and columna == 1:
-    return QColor("#FFFF99")
-
-# Ejemplo: cambiar el color de la LETRA (ForegroundRole) solo si el DNI empieza por "1"
-if role == Qt.ItemDataRole.ForegroundRole and fila > 0 and columna == 1:
-    if str(valor).startswith("1"):
-        return QColor("red")
-        
-        Cambiar color de la cabecera:
-        if role == Qt.ItemDataRole.BackgroundRole and fila == 0:
-    return QColor("#333333")  # Fondo oscuro para la cabecera
-
-if role == Qt.ItemDataRole.ForegroundRole and fila == 0:
-    return QColor("#FFFFFF")  # Texto blanco para la cabecera
-        
-    """
+    app = AplicacionModos()
+    sys.exit(app.run(sys.argv))

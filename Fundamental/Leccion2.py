@@ -1,30 +1,40 @@
 import sys
-# 1. Cambiamos QVBoxLayout por QHBoxLayout
-from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget, QHBoxLayout, QCheckBox
+import gi
 
-class VentanaPrincipal(QMainWindow):
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
+
+
+class VentanaPrincipal(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("Mi App (GTK 4)")
+
+        # Usamos Gtk.Box horizontal para colocarlos en fila
+        layout_principal = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+
+        # Crear los Gtk.CheckButton
+        self.mi_checkbox = Gtk.CheckButton(label="Aceptar condiciones")
+        self.mi_checkbox2 = Gtk.CheckButton(label="Aceptar condiciones otra vez")
+
+        # Añadirlos al contenedor
+        layout_principal.append(self.mi_checkbox)
+        layout_principal.append(self.mi_checkbox2)
+
+        self.set_child(layout_principal)
+
+
+class AplicacionHorizontal(Gtk.Application):
     def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Mi App")
+        super().__init__(application_id="es.examen.horizontal.gtk4")
 
-        # 2. Usamos QHBoxLayout para que los coloque en fila (horizontal)
-        layout_principal = QHBoxLayout()
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = VentanaPrincipal(self)
+        win.present()
 
-        # Crear los QCheckBox
-        self.mi_checkbox = QCheckBox("Aceptar condiciones")
-        self.mi_checkbox2 = QCheckBox("Aceptar condiciones otra vez")
 
-        # Añadirlos al layout
-        layout_principal.addWidget(self.mi_checkbox)
-        layout_principal.addWidget(self.mi_checkbox2)
-
-        # OBLIGATORIO en QMainWindow: widget central
-        contenedor = QWidget()
-        contenedor.setLayout(layout_principal)
-        self.setCentralWidget(contenedor)
-
-if __name__ == '__main__':
-    app = QApplication(sys.argv)
-    window = VentanaPrincipal()
-    window.show()
-    sys.exit(app.exec())
+if __name__ == "__main__":
+    app = AplicacionHorizontal()
+    sys.exit(app.run(sys.argv))

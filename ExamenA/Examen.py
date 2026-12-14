@@ -1,289 +1,267 @@
 import sys
-import math
+import gi
 
-# 1. IMPORTACIONES: Traemos todas las piezas visuales (widgets) que vamos a usar
-from PyQt6.QtWidgets import (QMainWindow, QApplication, QVBoxLayout, QPushButton, QWidget, QLabel, QLineEdit,
-                             QHBoxLayout, QListView, QRadioButton, QComboBox, QGridLayout, QStackedLayout, QCheckBox,
-                             QDial, QTextEdit, QAbstractSlider)
-from PyQt6.QtGui import QColor, QPalette
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
 
 
-# 2. LA VENTANA PRINCIPAL: Heredamos de QMainWindow para crear nuestra ventana
-class VentanaPrincipal(QMainWindow):
-    def __init__(self):
-        super().__init__()  # Arranca la ventana base de Qt
-        self.setWindowTitle("ExamenA")  # Título de arriba de la ventana
+class VentanaPrincipal(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("ExamenA (GTK 4)")
+        self.set_default_size(640, 420)
+        self.set_size_request(100, 100)
 
-        # Límites de tamaño (mínimo 100x100 px, máximo 1000x1000 px)
-        self.setMinimumSize(100, 100)
-        self.setMaximumSize(1000, 1000)
+        # Organizador principal vertical
+        maia = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        maia.set_margin_top(12)
+        maia.set_margin_bottom(12)
+        maia.set_margin_start(12)
+        maia.set_margin_end(12)
 
-        # 'maia' es el organizador principal de toda la ventana (apila cosas de arriba a abajo)
-        maia = QVBoxLayout()
-
-        # DESPLEGABLE SUPERIOR (Para cambiar entre las 3 pantallas)
-        self.selec = QComboBox()
-        self.selec.addItems(["Configuración zoa 1", "Zoa 2", "Consola"])  # Opciones: índice 0, 1 y 2
-        self.selec.setCurrentIndex(0)  # Empieza seleccionando la primera opción ("Configuración zoa 1")
-
-        # Metemos el desplegable arriba del todo en el organizador principal
-        maia.addWidget(self.selec)
+        # DESPLEGABLE SUPERIOR (3 pantallas)
+        self.selec = Gtk.ComboBoxText()
+        for opcion in ["Configuración zoa 1", "Zoa 2", "Consola"]:
+            self.selec.append_text(opcion)
+        self.selec.set_active(0)
+        maia.append(self.selec)
 
         # =========================================================================
         # PANTALLA 0: CONFIGURACIÓN (Formulario principal)
         # =========================================================================
-        conf = QWidget()  # Caja vacía que contendrá toda esta pantalla
-        pantalla_conf = QGridLayout()  # Organizador tipo tabla de Excel (filas y columnas)
+        pantalla_conf = Gtk.Grid(column_spacing=10, row_spacing=10)
 
         # --- Fila 0 ---
-        self.activada = QLabel("Activada")  # Texto fijo
-        pantalla_conf.addWidget(self.activada, 0, 0)  # Fila 0, Columna 0
+        self.activada = Gtk.Label(label="Activada", xalign=0)
+        pantalla_conf.attach(self.activada, 0, 0, 1, 1)
 
-        self.checkbox = QCheckBox()  # Casilla para marcar/desmarcar (enciende o apaga el formulario)
-        pantalla_conf.addWidget(self.checkbox, 0, 1)  # Fila 0, Columna 1
+        self.checkbox = Gtk.CheckButton()
+        pantalla_conf.attach(self.checkbox, 1, 0, 1, 1)
 
-        self.opcions = QLabel("Opcions")  # Texto fijo
-        pantalla_conf.addWidget(self.opcions, 0, 2)  # Fila 0, Columna 2
+        self.opcions = Gtk.Label(label="Opcions", xalign=0)
+        pantalla_conf.attach(self.opcions, 2, 0, 1, 1)
 
         # --- Fila 1 ---
-        self.hora_rego = QLabel("Hora de comenzo do rego")
-        pantalla_conf.addWidget(self.hora_rego, 1, 0)  # Fila 1, Columna 0
+        self.hora_rego = Gtk.Label(label="Hora de comenzo do rego", xalign=0)
+        pantalla_conf.attach(self.hora_rego, 0, 1, 1, 1)
 
-        self.text = QLineEdit()  # Caja de texto de una línea para escribir la hora (ej: "14:30")
-        pantalla_conf.addWidget(self.text, 1, 1)  # Fila 1, Columna 1
+        self.text = Gtk.Entry()
+        self.text.set_hexpand(True)
+        pantalla_conf.attach(self.text, 1, 1, 1, 1)
 
-        # Sub-organizador vertical para apilar los botones de la derecha
-        vertical = QVBoxLayout()
-        self.diario = QRadioButton("Diario")      # Botón redondo (solo se puede elegir uno)
-        self.semanal = QRadioButton("Semanal")    # Botón redondo
-        self.antixiada = QCheckBox("Antixiada")   # Casilla cuadrada (se pueden marcar varias)
-        self.chuvia = QCheckBox("Chuvia")         # Casilla cuadrada
+        vertical = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.diario = Gtk.CheckButton(label="Diario")
+        self.semanal = Gtk.CheckButton(label="Semanal")
+        self.semanal.set_group(self.diario)
+        self.antixiada = Gtk.CheckButton(label="Antixiada")
+        self.chuvia = Gtk.CheckButton(label="Chuvia")
 
-        # Metemos los 4 botones dentro del sub-organizador vertical
-        vertical.addWidget(self.diario)
-        vertical.addWidget(self.semanal)
-        vertical.addWidget(self.antixiada)
-        vertical.addWidget(self.chuvia)
+        for w in (self.diario, self.semanal, self.antixiada, self.chuvia):
+            vertical.append(w)
 
-        # Metemos ese bloque vertical en la tabla: Fila 1, Col 2, ocupando 1 fila y 3 columnas
-        pantalla_conf.addLayout(vertical, 1, 2, 1, 3)
+        pantalla_conf.attach(vertical, 2, 1, 3, 1)
 
         # --- Fila 2 ---
-        self.duracion_rego = QLabel("Duracion rego")
-        pantalla_conf.addWidget(self.duracion_rego, 2, 0)  # Fila 2, Columna 0
+        self.duracion_rego = Gtk.Label(label="Duracion rego", xalign=0)
+        pantalla_conf.attach(self.duracion_rego, 0, 2, 1, 1)
 
-        self.dial = QDial()  # Ruleta giratoria
-        self.dial.setRange(0, 400)  # Valores posibles de la ruleta: de 0 a 400
-        pantalla_conf.addWidget(self.dial, 2, 1)  # Fila 2, Columna 1
+        adj = Gtk.Adjustment(value=0, lower=0, upper=400, step_increment=1, page_increment=10, page_size=0)
+        self.dial = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
+        self.dial.set_digits(0)
+        self.dial.set_hexpand(True)
+        pantalla_conf.attach(self.dial, 1, 2, 1, 1)
 
         # --- Fila 3 ---
-        self.dias = QLabel("Dias")
-        pantalla_conf.addWidget(self.dias, 3, 0)  # Fila 3, Columna 0
+        self.dias = Gtk.Label(label="Dias", xalign=0)
+        pantalla_conf.attach(self.dias, 0, 3, 1, 1)
 
         # --- Fila 4: Los 7 días de la semana en horizontal ---
-        horizontal = QHBoxLayout()  # Sub-organizador de izquierda a derecha
+        horizontal = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.checkboxL = Gtk.CheckButton(label="Lunes")
+        self.checkboxM = Gtk.CheckButton(label="Martes")
+        self.checkboxX = Gtk.CheckButton(label="Miercoles")
+        self.checkboxJ = Gtk.CheckButton(label="Jueves")
+        self.checkboxV = Gtk.CheckButton(label="Viernes")
+        self.checkboxS = Gtk.CheckButton(label="Sabado")
+        self.checkboxD = Gtk.CheckButton(label="Domingo")
 
-        self.checkboxL = QCheckBox("Lunes")
-        self.checkboxM = QCheckBox("Martes")
-        self.checkboxX = QCheckBox("Miercoles")
-        self.checkboxJ = QCheckBox("Jueves")
-        self.checkboxV = QCheckBox("Viernes")
-        self.checkboxS = QCheckBox("Sabado")
-        self.checkboxD = QCheckBox("Domingo")
+        for dia_chk in (
+            self.checkboxL,
+            self.checkboxM,
+            self.checkboxX,
+            self.checkboxJ,
+            self.checkboxV,
+            self.checkboxS,
+            self.checkboxD,
+        ):
+            horizontal.append(dia_chk)
 
-        # Metemos los 7 checkboxes en la fila horizontal
-        horizontal.addWidget(self.checkboxL)
-        horizontal.addWidget(self.checkboxM)
-        horizontal.addWidget(self.checkboxX)
-        horizontal.addWidget(self.checkboxJ)
-        horizontal.addWidget(self.checkboxV)
-        horizontal.addWidget(self.checkboxS)
-        horizontal.addWidget(self.checkboxD)
-
-        # Metemos la fila horizontal en la tabla: Fila 4, Col 0, ocupando 1 fila y 3 columnas
-        pantalla_conf.addLayout(horizontal, 4, 0, 1, 3)
+        pantalla_conf.attach(horizontal, 0, 4, 3, 1)
 
         # --- Fila 5: Botón Aceptar ---
-        self.aceptar = QPushButton("Aceptar")
-        pantalla_conf.addWidget(self.aceptar, 5, 2)  # Fila 5, Columna 2
-
-        # Cerramos la pantalla 0 metiendo la tabla 'pantalla_conf' dentro de la caja 'conf'
-        conf.setLayout(pantalla_conf)
+        self.aceptar = Gtk.Button(label="Aceptar")
+        pantalla_conf.attach(self.aceptar, 2, 5, 1, 1)
 
         # =========================================================================
-        # CONEXIÓN DE EVENTOS (Qué pasa cuando el usuario toca cada control)
+        # PANTALLA 1: ZOA 2
         # =========================================================================
-        # 1. Al marcar/desmarcar el checkbox 'Activada', llama a activarZoa()
-        self.checkbox.stateChanged.connect(self.activarZoa)
-        # Llamamos manualmente a activarZoa(0) nada más arrancar para que empiece todo desactivado (gris)
-        self.activarZoa(0)
-
-        # 2. Al girar la ruleta, llama a textoRego() para actualizar el texto con el número
-        self.dial.valueChanged.connect(self.textoRego)
-
-        # 3. Al pulsar la tecla ENTER dentro de la caja de texto de la hora, llama a comporbarHora()
-        self.text.returnPressed.connect(self.comporbarHora)
-
-        # 4. Al hacer clic en 'Aceptar', llama a activarAceptar() para enviar todo a la consola
-        self.aceptar.clicked.connect(self.activarAceptar)
+        pantalla_zoa = Gtk.Grid(column_spacing=10, row_spacing=10)
+        etiqueta = Gtk.Label(label="Etiqueta", xalign=0)
+        pantalla_zoa.attach(etiqueta, 0, 0, 1, 1)
 
         # =========================================================================
-        # PANTALLA 1: ZOA 2 (Pantalla secundaria de ejemplo)
+        # PANTALLA 2: CONSOLA
         # =========================================================================
-        zoa = QWidget()
-        pantalla_zoa = QGridLayout()
-        etiqueta = QLabel("Etiqueta")
-        pantalla_zoa.addWidget(etiqueta, 0, 0)
-        zoa.setLayout(pantalla_zoa)
+        pantalla_consola = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pantalla_consola.set_vexpand(True)
+
+        self.texto = Gtk.TextView()
+        self.texto.set_editable(True)
+        self.texto.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.texto.set_vexpand(True)
+        self.buffer_consola = self.texto.get_buffer()
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(self.texto)
+        pantalla_consola.append(scroller)
 
         # =========================================================================
-        # PANTALLA 2: CONSOLA (Donde se imprimen los resultados y errores)
+        # BARAJA DE PANTALLAS (Gtk.Stack) Y CONEXIONES
         # =========================================================================
-        consola = QWidget()
-        pantalla_consola = QGridLayout()
-        self.texto = QTextEdit()  # Caja de texto grande multilínea
-        pantalla_consola.addWidget(self.texto, 0, 0)
-        consola.setLayout(pantalla_consola)
+        self.tarxetas = Gtk.Stack()
+        self.tarxetas.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.tarxetas.add_named(pantalla_conf, "conf")
+        self.tarxetas.add_named(pantalla_zoa, "zoa")
+        self.tarxetas.add_named(pantalla_consola, "consola")
+        self.tarxetas.set_vexpand(True)
 
-        # =========================================================================
-        # BARAJA DE PANTALLAS (QStackedLayout) Y MONTAJE FINAL
-        # =========================================================================
-        self.tarxetas = QStackedLayout()  # Apila las 3 pantallas una encima de otra
-        self.tarxetas.addWidget(conf)     # Índice 0
-        self.tarxetas.addWidget(zoa)      # Índice 1
-        self.tarxetas.addWidget(consola)  # Índice 2
+        maia.append(self.tarxetas)
+        self.set_child(maia)
 
-        # Añadimos la baraja debajo del desplegable en el organizador principal
-        maia.addLayout(self.tarxetas)
+        # Conexiones de eventos
+        self.checkbox.connect("toggled", self._on_checkbox_toggled)
+        self.dial.connect("value-changed", self.textoRego)
+        self.text.connect("activate", self.comporbarHora)
+        self.aceptar.connect("clicked", self.activarAceptar)
+        self.selec.connect("changed", self.cambiarFormulario)
 
-        # OBLIGATORIO en QMainWindow: meter el organizador principal en un QWidget central
-        contenedor = QWidget()
-        contenedor.setLayout(maia)
-        self.setCentralWidget(contenedor)
+        # Estado inicial desactivado y pantalla 0 visible
+        self.activarZoa(False)
+        self.cambiarFormulario(self.selec)
 
-        # Conectamos el desplegable de arriba para que cambie de pantalla al elegir otra opción
-        self.selec.currentIndexChanged.connect(self.cambiarFormulario)
+    def _append_consola(self, texto_a_anadir):
+        inicio, fin = self.buffer_consola.get_bounds()
+        contenido_actual = self.buffer_consola.get_text(inicio, fin, True)
+        self.buffer_consola.set_text(contenido_actual + texto_a_anadir)
 
-        # Asegura que al iniciar se muestre la pantalla 0
-        self.tarxetas.setCurrentIndex(0)
-        self.tarxetas.currentWidget().hide()
-        self.cambiarFormulario(0)
+    def cambiarFormulario(self, combo):
+        indice = combo.get_active()
+        nombres = {0: "conf", 1: "zoa", 2: "consola"}
+        if indice in nombres:
+            self.tarxetas.set_visible_child_name(nombres[indice])
 
-    # =============================================================================
-    # FUNCIONES (La lógica del programa)
-    # =============================================================================
+    def _on_checkbox_toggled(self, check_btn):
+        self.activarZoa(check_btn.get_active())
 
-    # Cambia la pantalla visible según el índice elegido en el QComboBox (0, 1 o 2)
-    def cambiarFormulario(self, indice):
-        self.tarxetas.currentWidget().show()
-        self.tarxetas.setCurrentIndex(indice)
-        self.tarxetas.currentWidget().show()
+    def activarZoa(self, activo):
+        estado = bool(activo)
+        controles = [
+            self.hora_rego,
+            self.text,
+            self.diario,
+            self.semanal,
+            self.antixiada,
+            self.chuvia,
+            self.dial,
+            self.checkboxL,
+            self.checkboxM,
+            self.checkboxX,
+            self.checkboxJ,
+            self.checkboxV,
+            self.checkboxS,
+            self.checkboxD,
+            self.aceptar,
+        ]
+        for w in controles:
+            w.set_sensitive(estado)
 
-    # Activa (True) o desactiva/pone en gris (False) todos los controles del formulario
-    def activarZoa(self, estado):
-        # En PyQt6, un QCheckBox marcado envía el número 2; desmarcado envía 0
-        if estado == 2:
-            self.hora_rego.setEnabled(True)
-            self.text.setEnabled(True)
-            self.diario.setEnabled(True)
-            self.semanal.setEnabled(True)
-            self.antixiada.setEnabled(True)
-            self.chuvia.setEnabled(True)
-            self.dial.setEnabled(True)
-            self.checkboxL.setEnabled(True)
-            self.checkboxM.setEnabled(True)
-            self.checkboxX.setEnabled(True)
-            self.checkboxJ.setEnabled(True)
-            self.checkboxV.setEnabled(True)
-            self.checkboxS.setEnabled(True)
-            self.checkboxD.setEnabled(True)
-            self.aceptar.setEnabled(True)
-        else:
-            self.hora_rego.setEnabled(False)
-            self.text.setEnabled(False)
-            self.diario.setEnabled(False)
-            self.semanal.setEnabled(False)
-            self.antixiada.setEnabled(False)
-            self.chuvia.setEnabled(False)
-            self.dial.setEnabled(False)
-            self.checkboxL.setEnabled(False)
-            self.checkboxM.setEnabled(False)
-            self.checkboxX.setEnabled(False)
-            self.checkboxJ.setEnabled(False)
-            self.checkboxV.setEnabled(False)
-            self.checkboxS.setEnabled(False)
-            self.checkboxD.setEnabled(False)
-            self.aceptar.setEnabled(False)
+    def textoRego(self, scale):
+        valor = int(round(scale.get_value()))
+        self.duracion_rego.set_text("Duracion Rego " + str(valor))
 
-    # Recibe el número actual de la ruleta (estado) y actualiza la etiqueta de texto
-    def textoRego(self, estado):
-        self.duracion_rego.setText("Duracion Rego " + str(estado))
-
-    # Valida que lo escrito en la caja de texto tenga formato HH:MM al pulsar Enter
-    def comporbarHora(self):
-        hora = self.text.text()  # Lee lo que escribió el usuario
-
-        # Comprueba que tenga 5 caracteres (ej. "12:30") y que el tercero (índice 2) sea ":"
+    def comporbarHora(self, _entry):
+        hora = self.text.get_text()
         if len(hora) != 5 or hora[2] != ":":
-            # Añade el mensaje de error a la consola sin borrar lo que ya había escrito antes
-            self.texto.setText(self.texto.toPlainText() + hora + "\nError, formato invalido\n")
-        else:
-            try:
-                # Convierte las dos primeras letras a número (horas) y las dos últimas a número (minutos)
-                horas = int(hora[0] + hora[1])
-                minutos = int(hora[3] + hora[4])
+            self._append_consola(hora + "\nError, formato invalido\n")
+            return
 
-                # Comprueba que sean horas y minutos reales (00-23 y 00-59)
-                if horas > 23 or minutos > 59:
-                    self.texto.setText(self.texto.toPlainText() + hora + "\nError, formato invalido\n")
-                else:
-                    self.texto.setText(self.texto.toPlainText() + hora + "\nCorrecto\n")
+        try:
+            horas = int(hora[0] + hora[1])
+            minutos = int(hora[3] + hora[4])
+            if horas > 23 or minutos > 59:
+                self._append_consola(hora + "\nError, formato invalido\n")
+            else:
+                self._append_consola(hora + "\nCorrecto\n")
+        except ValueError:
+            self._append_consola(hora + "\nError, formato invalido\n")
 
-            # Si el usuario escribió letras en vez de números (ej. "ab:cd"), int() falla y entra aquí
-            except ValueError:
-                self.texto.setText(self.texto.toPlainText() + hora + "\nError, formato invalido\n")
-
-    # Recoge todos los datos marcados en el formulario y los imprime en la pantalla Consola
-    def activarAceptar(self):
+    def activarAceptar(self, _boton):
         num_zona = "Zona 1"
-        hora_comezo = self.text.text()          # Lee el texto de la hora
-        duracion = self.duracion_rego.text()    # Lee el texto de la etiqueta de duración
+        hora_comezo = self.text.get_text()
+        duracion = self.duracion_rego.get_label()
 
-        # Va sumando las iniciales de los días que estén marcados (.isChecked() == True)
         dias = ""
-        if self.checkboxL.isChecked():
+        if self.checkboxL.get_active():
             dias += "L "
-        if self.checkboxM.isChecked():
+        if self.checkboxM.get_active():
             dias += "M "
-        if self.checkboxX.isChecked():
+        if self.checkboxX.get_active():
             dias += "X "
-        if self.checkboxJ.isChecked():
+        if self.checkboxJ.get_active():
             dias += "J "
-        if self.checkboxV.isChecked():
+        if self.checkboxV.get_active():
             dias += "V "
-        if self.checkboxS.isChecked():
+        if self.checkboxS.get_active():
             dias += "S "
-        if self.checkboxD.isChecked():
+        if self.checkboxD.get_active():
             dias += "D "
 
-        # Va sumando las opciones que estén marcadas
         opcions = ""
-        if self.diario.isChecked():
+        if self.diario.get_active():
             opcions += "Diario "
-        if self.semanal.isChecked():
+        if self.semanal.get_active():
             opcions += "Semana "
-        if self.antixiada.isChecked():
+        if self.antixiada.get_active():
             opcions += "Antixiada "
-        if self.chuvia.isChecked():
+        if self.chuvia.get_active():
             opcions += "Chuvia "
 
-        # Escribe todo el resumen en la consola (QTextEdit) conservando el texto anterior
-        self.texto.setText(self.texto.toPlainText() + num_zona + "\n" + hora_comezo + "\n" + duracion + "\n" + dias + "\n" + opcions)
+        resumen = (
+            num_zona
+            + "\n"
+            + hora_comezo
+            + "\n"
+            + duracion
+            + "\n"
+            + dias
+            + "\n"
+            + opcions
+        )
+        self._append_consola(resumen)
 
 
-# 3. ARRANQUE DEL PROGRAMA (Siempre igual)
-if __name__ == '__main__':
-    app = QApplication(sys.argv)   # Crea la aplicación
-    window = VentanaPrincipal()    # Crea nuestra ventana
-    window.show()                  # La muestra en pantalla
-    sys.exit(app.exec())           # Mantiene la ventana abierta esperando clics
+class AplicacionExamenA(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="es.examen.examena.gtk4")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = VentanaPrincipal(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    app = AplicacionExamenA()
+    sys.exit(app.run(sys.argv))

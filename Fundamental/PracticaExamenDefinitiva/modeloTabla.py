@@ -1,142 +1,236 @@
-from PyQt6.QtCore import *
-from PyQt6.QtGui import *
+import re
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GObject, Gtk
 
 
-class ModeloTabla(QAbstractTableModel):
+class FilaModeloExamen(GObject.Object):
+    """Elemento de fila compatible con Gio.ListStore y Gtk.ColumnView."""
+
+    def __init__(self, valores):
+        super().__init__()
+        self.valores = list(valores)
+
+
+class ModeloTabla(GObject.Object):
+    """Adaptación completa de ModeloTabla (PyQt6) a GTK 4."""
+
     def __init__(self, tabla):
         super().__init__()
-        self.tabla = tabla
+        self.tabla = list(tabla)
+        self.store = Gio.ListStore(item_type=FilaModeloExamen)
 
-    def rowCount(self, indice):
-        return len(self.tabla) - 1
+        self._css_provider = Gtk.CssProvider()
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                self._css_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
 
-    def columnCount(self, indice):
-        return len(self.tabla[0])
+        for fila in self.tabla[1:]:
+            self.store.append(FilaModeloExamen(fila))
 
-    def data(self, indice, rol):
-        if not indice.isValid():
-            return None
+        self._refrescar_estilos()
 
-        fila = indice.row() + 1
-        col = indice.column()
-        dato = self.tabla[fila][col]
+    def rowCount(self, _indice=None):
+        return max(0, len(self.tabla) - 1)
 
-        # 1. TEXTO DE LAS CELDAS (Todas menos la columna 3, que es el checkbox)
-        if rol == Qt.ItemDataRole.DisplayRole:
-            if col != 3:
-                return str(dato)
+    def columnCount(self, _indice=None):
+        return len(self.tabla[0]) if self.tabla else 0
 
-        # 2. CHECKBOX EN LA COLUMNA 3 ("Activada")
-        if rol == Qt.ItemDataRole.CheckStateRole:
-            if col == 3:
-                return Qt.CheckState.Checked if dato else Qt.CheckState.Unchecked
+    def headerData(self, seccion, _orientacion=None, _rol=None):
+        if self.tabla and 0 <= seccion < len(self.tabla[0]):
+            return str(self.tabla[0][seccion])
+        return ""
 
-        # 3. ALINEACIÓN (Duración en columna 2 a la derecha)
-        if rol == Qt.ItemDataRole.TextAlignmentRole:
-            if col == 2:
-                return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+    def _extraer_minutos(self, valor):
+        match = re.search(r"-?\d+", str(valor))
+        if match:
+            try:
+                return int(match.group(0))
+            except ValueError:
+                return 0
+        return 0
 
-        # 4. FUENTE / NEGRITA (Si duración > 100 min)
-        if rol == Qt.ItemDataRole.FontRole:
-            if col == 2:
-                minutos = int(str(dato).replace(" min", ""))
-                if minutos > 100:
-                    fuente = QFont()
-                    fuente.setBold(True)
-                    return fuente
-
-        # 5. COLORES CONDICIONALES POR CELDA
-        if rol == Qt.ItemDataRole.BackgroundRole:
-            # Columnas 4 (Granjero) y 5 (Género): Azul si Muller, Rosa si Home
-            if col in (4, 5):
-                genero = self.tabla[fila][5]
-                if genero == "Home":
-                    return QColor("pink")
-                elif genero == "Muller":
-                    return QColor("lightblue")
-            # Resto de columnas (0 a 3): color según la Zona
-            else:
-                zona = self.tabla[fila][0]
-                if zona == "Zoa 1":
-                    return QColor("lightgreen")
-                elif zona == "Zoa 2":
-                    return QColor("lightyellow")
-
-    def setData(self, indice, valor, rol):
-        fila = indice.row() + 1
-        col = indice.column()
-
-        if rol == Qt.ItemDataRole.EditRole:
-            # Editar Hora (col 1) validando hh:mm
-            if col == 1:
-                if len(valor) == 5 and valor[2] == ":":
-                    try:
-                        h, m = int(valor[:2]), int(valor[3:])
-                        if 0 <= h <= 23 and 0 <= m <= 59:
-                            self.tabla[fila][1] = valor
-                            self.dataChanged.emit(indice, indice)
-                            return True
-                    except ValueError:
-                        pass
-
-            # Editar Nombre del Granjero (col 4) sin dejarlo vacío
-            elif col == 4:
-                if valor.strip() != "":
-                    self.tabla[fila][4] = valor.strip().capitalize()
-                    self.dataChanged.emit(indice, indice)
-                    return True
-
-            # Editar Género (col 5) obligando a Home o Muller y repintando col 4 y 5
-            elif col == 5:
-                if valor.strip().lower() in ("home", "muller"):
-                    self.tabla[fila][5] = valor.strip().capitalize()
-                    idx_nombre = self.index(indice.row(), 4)
-                    self.dataChanged.emit(idx_nombre, indice)
-                    return True
-
-        # Marcar/Desmarcar Checkbox (col 3)
-        if rol == Qt.ItemDataRole.CheckStateRole:
-            if col == 3:
-                self.tabla[fila][3] = (valor == Qt.CheckState.Checked.value)
-                # Emitimos cambio en toda la fila porque al activar/desactivar cambian los permisos de edición (flags)
-                self.dataChanged.emit(self.index(indice.row(), 0), self.index(indice.row(), self.columnCount(None) - 1))
-                return True
-
+    def _es_duracion_alta(self, fila_idx):
+        if len(self.tabla[fila_idx + 1]) > 2:
+            return self._extraer_minutos(self.tabla[fila_idx + 1][2]) > 100
         return False
 
-    def headerData(self, seccion, orientacion, rol):
-        if rol == Qt.ItemDataRole.DisplayRole:
-            if orientacion == Qt.Orientation.Horizontal:
-                return self.tabla[0][seccion]
-        if rol == Qt.ItemDataRole.BackgroundRole:
-            return QColor("lightgray")
+    def _color_celda(self, fila_idx, col):
+        fila = self.tabla[fila_idx + 1]
+        if col in (4, 5):
+            genero = fila[5] if len(fila) > 5 else ""
+            if genero == "Home":
+                return "pink"
+            if genero == "Muller":
+                return "lightblue"
+            return None
 
-    def flags(self, indice):
-        fila = indice.row() + 1
-        col = indice.column()
-        condicions = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        zona = fila[0] if len(fila) > 0 else ""
+        if zona == "Zoa 1":
+            return "lightgreen"
+        if zona == "Zoa 2":
+            return "lightyellow"
+        return None
 
-        # TRAMPA: Si la zona está activada (True), no se pueden editar los datos de esa fila
-        esta_activada = self.tabla[fila][3]
+    def _refrescar_estilos(self):
+        reglas = []
+        num_filas = self.rowCount()
+        num_cols = self.columnCount()
 
-        if col == 3:
-            # El checkbox siempre se puede tocar para poder desactivarlo
-            condicions = condicions | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEditable
-        elif not esta_activada:
-            if col in (1, 4, 5):
-                condicions = condicions | Qt.ItemFlag.ItemIsEditable
+        for f in range(num_filas):
+            negrita = self._es_duracion_alta(f)
+            for c in range(num_cols):
+                color = self._color_celda(f, c)
+                propiedades = []
+                if color:
+                    propiedades.append(f"background-color: {color};")
+                if c == 2 and negrita:
+                    propiedades.append("font-weight: bold;")
+                if propiedades:
+                    clase = f"celda_{f}_{c}"
+                    reglas.append(f".{clase} {{ {' '.join(propiedades)} }}")
 
-        return condicions
+        self._css_provider.load_from_string("\n".join(reglas))
 
-    # Métodos propios para insertar y borrar filas
+    def _aplicar_clase_celda(self, widget, fila_idx, col):
+        for css_class in list(widget.get_css_classes()):
+            if css_class.startswith("celda_"):
+                widget.remove_css_class(css_class)
+
+        if self._color_celda(fila_idx, col) or (col == 2 and self._es_duracion_alta(fila_idx)):
+            widget.add_css_class(f"celda_{fila_idx}_{col}")
+
+    def _es_hora_valida(self, valor):
+        if len(valor) != 5 or valor[2] != ":":
+            return False
+        try:
+            h, m = int(valor[:2]), int(valor[3:])
+            return 0 <= h <= 23 and 0 <= m <= 59
+        except ValueError:
+            return False
+
+    def _sincronizar_store_fila(self, fila_idx):
+        item = self.store.get_item(fila_idx)
+        if item is not None:
+            item.valores = list(self.tabla[fila_idx + 1])
+
+    def _refrescar_fila_widgets(self, fila_idx):
+        self._refrescar_estilos()
+        self._sincronizar_store_fila(fila_idx)
+
+    def crear_columna(self, col_idx):
+        titulo = self.headerData(col_idx)
+        factory = Gtk.SignalListItemFactory()
+
+        def setup(_factory, list_item):
+            if col_idx == 3:
+                check = Gtk.CheckButton()
+                check.set_halign(Gtk.Align.CENTER)
+                list_item.set_child(check)
+            elif col_idx in (1, 4, 5):
+                editable = Gtk.EditableLabel()
+                editable.set_hexpand(True)
+                list_item.set_child(editable)
+            else:
+                xalign = 1.0 if col_idx == 2 else 0.0
+                label = Gtk.Label(xalign=xalign)
+                label.set_margin_start(6)
+                label.set_margin_end(6)
+                list_item.set_child(label)
+
+        def bind(_factory, list_item):
+            pos = list_item.get_position()
+            widget = list_item.get_child()
+
+            prev_handler = getattr(widget, "_handler_id", None)
+            if prev_handler is not None and widget.handler_is_connected(prev_handler):
+                widget.disconnect(prev_handler)
+                widget._handler_id = None
+
+            self._aplicar_clase_celda(widget, pos, col_idx)
+
+            fila_datos = self.tabla[pos + 1]
+            esta_activada = bool(fila_datos[3]) if len(fila_datos) > 3 else False
+            valor_actual = fila_datos[col_idx] if col_idx < len(fila_datos) else ""
+
+            if col_idx == 3:
+                widget.set_active(bool(valor_actual))
+                widget.set_sensitive(True)
+
+                def on_toggled(btn):
+                    idx_actual = list_item.get_position()
+                    nuevo_estado = bool(btn.get_active())
+                    self.tabla[idx_actual + 1][3] = nuevo_estado
+                    self._refrescar_fila_widgets(idx_actual)
+                    self._aplicar_clase_celda(btn, idx_actual, col_idx)
+
+                widget._handler_id = widget.connect("toggled", on_toggled)
+
+            elif col_idx in (1, 4, 5):
+                widget.set_text(str(valor_actual))
+                puede_editar = not esta_activada
+                widget.set_editable(puede_editar)
+                widget.set_sensitive(puede_editar)
+
+                def on_editing_changed(editable_widget, _pspec):
+                    if editable_widget.get_editing():
+                        return
+                    idx_actual = list_item.get_position()
+                    fila_actual = self.tabla[idx_actual + 1]
+                    if bool(fila_actual[3]):
+                        editable_widget.set_text(str(fila_actual[col_idx]))
+                        return
+
+                    texto = editable_widget.get_text()
+                    valido = False
+
+                    if col_idx == 1 and self._es_hora_valida(texto):
+                        fila_actual[1] = texto
+                        valido = True
+
+                    elif col_idx == 4 and texto.strip() != "":
+                        limpio = texto.strip().capitalize()
+                        fila_actual[4] = limpio
+                        editable_widget.set_text(limpio)
+                        valido = True
+
+                    elif col_idx == 5 and texto.strip().lower() in ("home", "muller"):
+                        limpio = texto.strip().capitalize()
+                        fila_actual[5] = limpio
+                        editable_widget.set_text(limpio)
+                        valido = True
+
+                    if not valido:
+                        editable_widget.set_text(str(fila_actual[col_idx]))
+
+                    self._refrescar_fila_widgets(idx_actual)
+                    self._aplicar_clase_celda(editable_widget, idx_actual, col_idx)
+
+                widget._handler_id = widget.connect("notify::editing", on_editing_changed)
+
+            else:
+                widget.set_text(str(valor_actual))
+
+        factory.connect("setup", setup)
+        factory.connect("bind", bind)
+
+        columna = Gtk.ColumnViewColumn(title=titulo, factory=factory)
+        columna.set_expand(True)
+        return columna
+
     def engadirFila(self, nova_fila):
-        fila_idx = self.rowCount(QModelIndex())
-        self.beginInsertRows(QModelIndex(), fila_idx, fila_idx)
-        self.tabla.append(nova_fila)
-        self.endInsertRows()
+        fila_copia = list(nova_fila)
+        self.tabla.append(fila_copia)
+        self.store.append(FilaModeloExamen(fila_copia))
+        self._refrescar_estilos()
 
     def eliminarFila(self, fila_vista):
-        if 0 <= fila_vista < self.rowCount(QModelIndex()):
-            self.beginRemoveRows(QModelIndex(), fila_vista, fila_vista)
+        if 0 <= fila_vista < self.rowCount():
             self.tabla.pop(fila_vista + 1)
-            self.endRemoveRows()
+            self.store.remove(fila_vista)
+            self._refrescar_estilos()

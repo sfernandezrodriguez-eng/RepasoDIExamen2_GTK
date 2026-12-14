@@ -1,155 +1,243 @@
 import sys
-from PyQt6.QtCore import Qt, QAbstractTableModel, QModelIndex
-from PyQt6.QtGui import QColor
-from PyQt6.QtWidgets import (
-    QApplication,
-    QMainWindow,
-    QDialog,
-    QTableView,
-    QVBoxLayout,
-    QHBoxLayout,
-    QFormLayout,
-    QWidget,
-    QLineEdit,
-    QComboBox,
-    QCheckBox,
-    QPushButton,
-    QMessageBox,
-)
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GObject, Gtk
 
 
-class ModeloTaboa(QAbstractTableModel):
+class FilaExemplo(GObject.Object):
+    """Fila de datos compatible con Gio.ListStore y Gtk.ColumnView."""
+
+    def __init__(self, valores):
+        super().__init__()
+        self.valores = list(valores)
+
+
+class ModeloTaboa(GObject.Object):
+    """Adaptación de ModeloTaboa (PyQt6) a GTK 4."""
+
     def __init__(self, datos):
         super().__init__()
-        self._datos = datos
+        self._datos = [list(fila) for fila in datos]
+        self.store = Gio.ListStore(item_type=FilaExemplo)
 
-    def rowCount(self, index=QModelIndex()):
+        self._css_provider = Gtk.CssProvider()
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display,
+                self._css_provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+
+        for fila in self._datos:
+            self.store.append(FilaExemplo(fila))
+
+        self._refrescar_estilos()
+
+    def rowCount(self, _index=None):
         return len(self._datos)
 
-    def columnCount(self, index=QModelIndex()):
-        return len(self._datos[0])
+    def columnCount(self, _index=None):
+        return len(self._datos[0]) if self._datos else 0
 
-    def data(self, index, role):
-        fila = index.row()
-        columna = index.column()
-        valor = self._datos[fila][columna]
-
-        # 1. Color de fondo según el género
-        if role == Qt.ItemDataRole.BackgroundRole:
-            if fila > 0:
-                xenero = self._datos[fila][2]
-                if xenero == "Muller":
-                    return QColor("#FFC0CB")  # Rosa claro
-                elif xenero == "Home":
-                    return QColor("#ADD8E6")  # Azul claro
-
-        # 2. Checkbox para valores booleanos
-        if isinstance(valor, bool):
-            if role == Qt.ItemDataRole.CheckStateRole:
-                return Qt.CheckState.Checked if valor else Qt.CheckState.Unchecked
-            return None
-
-        # 3. Texto normal
-        if role == Qt.ItemDataRole.DisplayRole:
-            return valor
-
+    def _color_celda(self, fila, _columna):
+        if fila > 0 and len(self._datos[fila]) > 2:
+            xenero = self._datos[fila][2]
+            if xenero == "Muller":
+                return "#FFC0CB"
+            if xenero == "Home":
+                return "#ADD8E6"
         return None
 
-    def flags(self, index):
-        valor = self._datos[index.row()][index.column()]
-        if isinstance(valor, bool):
-            return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
-        return super().flags(index)
+    def _refrescar_estilos(self):
+        reglas = []
+        for f in range(self.rowCount()):
+            for c in range(self.columnCount()):
+                color = self._color_celda(f, c)
+                if color:
+                    reglas.append(f".celda_{f}_{c} {{ background-color: {color}; }}")
+        self._css_provider.load_from_string("\n".join(reglas))
 
-    def setData(self, index, value, role):
-        if role == Qt.ItemDataRole.CheckStateRole and isinstance(self._datos[index.row()][index.column()], bool):
-            self._datos[index.row()][index.column()] = (value == Qt.CheckState.Checked.value)
-            self.dataChanged.emit(index, index)
-            return True
-        return False
+    def _aplicar_clase_celda(self, widget, fila, col):
+        for css_class in list(widget.get_css_classes()):
+            if css_class.startswith("celda_"):
+                widget.remove_css_class(css_class)
+        if self._color_celda(fila, col):
+            widget.add_css_class(f"celda_{fila}_{col}")
+
+    def crear_columna(self, col_idx, titulo=None):
+        factory = Gtk.SignalListItemFactory()
+
+        def setup(_factory, list_item):
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            box.set_halign(Gtk.Align.CENTER)
+
+            check = Gtk.CheckButton()
+            label = Gtk.Label(xalign=0.5)
+            label.set_hexpand(True)
+
+            box.append(check)
+            box.append(label)
+            list_item.set_child(box)
+
+        def bind(_factory, list_item):
+            pos = list_item.get_position()
+            box = list_item.get_child()
+            check = box.get_first_child()
+            label = check.get_next_sibling()
+
+            prev_handler = getattr(check, "_handler_id", None)
+            if prev_handler is not None and check.handler_is_connected(prev_handler):
+                check.disconnect(prev_handler)
+                check._handler_id = None
+
+            self._aplicar_clase_celda(box, pos, col_idx)
+
+            fila_datos = self._datos[pos]
+            valor = fila_datos[col_idx] if col_idx < len(fila_datos) else ""
+
+            if isinstance(valor, bool):
+                label.set_visible(False)
+                check.set_visible(True)
+                check.set_active(valor)
+
+                def on_toggled(btn):
+                    idx_actual = list_item.get_position()
+                    estado = bool(btn.get_active())
+                    self._datos[idx_actual][col_idx] = estado
+                    item = self.store.get_item(idx_actual)
+                    if item is not None:
+                        item.valores[col_idx] = estado
+                    self._refrescar_estilos()
+                    self._aplicar_clase_celda(box, idx_actual, col_idx)
+
+                check._handler_id = check.connect("toggled", on_toggled)
+            else:
+                check.set_visible(False)
+                label.set_visible(True)
+                label.set_text(str(valor))
+
+        factory.connect("setup", setup)
+        factory.connect("bind", bind)
+
+        col = Gtk.ColumnViewColumn(title=titulo or f"Col {col_idx}", factory=factory)
+        col.set_expand(True)
+        return col
 
     def engadir_fila(self, nova_fila):
-        posicion = len(self._datos)
-        self.beginInsertRows(QModelIndex(), posicion, posicion)
-        self._datos.append(nova_fila)
-        self.endInsertRows()
+        fila_copia = list(nova_fila)
+        self._datos.append(fila_copia)
+        self.store.append(FilaExemplo(fila_copia))
+        self._refrescar_estilos()
 
 
 # --- PANTALLA 2: VENTANA SECUNDARIA DEL FORMULARIO ---
-class FiestraFormulario(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Novo Rexistro")
-        self.resize(350, 200)
+class FiestraFormulario(Gtk.Window):
+    def __init__(self, parent=None, on_aceptar=None):
+        super().__init__()
+        if parent is not None:
+            self.set_transient_for(parent)
+            self.set_modal(True)
 
-        caixaV = QVBoxLayout()
-        formulario = QFormLayout()
+        self._on_aceptar = on_aceptar
+        self.set_title("Novo Rexistro")
+        self.set_default_size(350, 200)
 
-        self.txtNome = QLineEdit()
-        self.txtNome.setPlaceholderText("Ex: María López")
+        caixaV = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        caixaV.set_margin_top(14)
+        caixaV.set_margin_bottom(14)
+        caixaV.set_margin_start(14)
+        caixaV.set_margin_end(14)
 
-        self.txtDni = QLineEdit()
-        self.txtDni.setPlaceholderText("Ex: 4444X")
+        formulario = Gtk.Grid(column_spacing=10, row_spacing=10)
 
-        self.cmbXenero = QComboBox()
-        self.cmbXenero.addItems(["Muller", "Home"])
+        self.txtNome = Gtk.Entry()
+        self.txtNome.set_placeholder_text("Ex: María López")
+        self.txtNome.set_hexpand(True)
 
-        self.chkFalecido = QCheckBox()
+        self.txtDni = Gtk.Entry()
+        self.txtDni.set_placeholder_text("Ex: 4444X")
+        self.txtDni.set_hexpand(True)
 
-        formulario.addRow("Nome:", self.txtNome)
-        formulario.addRow("DNI:", self.txtDni)
-        formulario.addRow("Xénero:", self.cmbXenero)
-        formulario.addRow("Falecido:", self.chkFalecido)
+        self.cmbXenero = Gtk.ComboBoxText()
+        self.cmbXenero.append_text("Muller")
+        self.cmbXenero.append_text("Home")
+        self.cmbXenero.set_active(0)
 
-        caixaV.addLayout(formulario)
+        self.chkFalecido = Gtk.CheckButton()
 
-        # Botones Aceptar y Cancelar
-        caixaBotons = QHBoxLayout()
-        self.btnAceptar = QPushButton("Aceptar")
-        self.btnCancelar = QPushButton("Cancelar")
+        formulario.attach(Gtk.Label(label="Nome:", xalign=0), 0, 0, 1, 1)
+        formulario.attach(self.txtNome, 1, 0, 1, 1)
 
-        self.btnAceptar.clicked.connect(self.validar_e_aceptar)
-        self.btnCancelar.clicked.connect(self.cancelar_e_limpar)
+        formulario.attach(Gtk.Label(label="DNI:", xalign=0), 0, 1, 1, 1)
+        formulario.attach(self.txtDni, 1, 1, 1, 1)
 
-        caixaBotons.addWidget(self.btnAceptar)
-        caixaBotons.addWidget(self.btnCancelar)
+        formulario.attach(Gtk.Label(label="Xénero:", xalign=0), 0, 2, 1, 1)
+        formulario.attach(self.cmbXenero, 1, 2, 1, 1)
 
-        caixaV.addLayout(caixaBotons)
-        self.setLayout(caixaV)
+        formulario.attach(Gtk.Label(label="Falecido:", xalign=0), 0, 3, 1, 1)
+        formulario.attach(self.chkFalecido, 1, 3, 1, 1)
 
-    def validar_e_aceptar(self):
-        if not self.txtNome.text().strip() or not self.txtDni.text().strip():
-            QMessageBox.warning(self, "Campos baleiros", "Por favor, cubre o Nome e o DNI antes de aceptar.")
+        caixaV.append(formulario)
+
+        caixaBotons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btnAceptar = Gtk.Button(label="Aceptar")
+        self.btnCancelar = Gtk.Button(label="Cancelar")
+        self.btnAceptar.set_hexpand(True)
+        self.btnCancelar.set_hexpand(True)
+
+        self.btnAceptar.connect("clicked", self.validar_e_aceptar)
+        self.btnCancelar.connect("clicked", self.cancelar_e_limpar)
+
+        caixaBotons.append(self.btnAceptar)
+        caixaBotons.append(self.btnCancelar)
+        caixaV.append(caixaBotons)
+
+        self.set_child(caixaV)
+
+    def _mostrar_aviso(self, titulo, mensaxe):
+        dialog = Gtk.AlertDialog(message=titulo)
+        dialog.set_detail(mensaxe)
+        dialog.show(self)
+
+    def validar_e_aceptar(self, _boton):
+        if not self.txtNome.get_text().strip() or not self.txtDni.get_text().strip():
+            self._mostrar_aviso(
+                "Campos baleiros",
+                "Por favor, cubre o Nome e o DNI antes de aceptar.",
+            )
             return
-        # Cierra la ventana devolviendo QDialog.DialogCode.Accepted
-        self.accept()
 
-    def cancelar_e_limpar(self):
+        if callable(self._on_aceptar):
+            self._on_aceptar(self.obter_datos())
+        self.close()
+
+    def cancelar_e_limpar(self, _boton):
         self.limpar_campos()
-        # Cierra la ventana devolviendo QDialog.DialogCode.Rejected
-        self.reject()
+        self.close()
 
     def limpar_campos(self):
-        self.txtNome.clear()
-        self.txtDni.clear()
-        self.cmbXenero.setCurrentIndex(0)
-        self.chkFalecido.setChecked(False)
+        self.txtNome.set_text("")
+        self.txtDni.set_text("")
+        self.cmbXenero.set_active(0)
+        self.chkFalecido.set_active(False)
 
     def obter_datos(self):
         return [
-            self.txtNome.text().strip(),
-            self.txtDni.text().strip(),
-            self.cmbXenero.currentText(),
-            self.chkFalecido.isChecked(),
+            self.txtNome.get_text().strip(),
+            self.txtDni.get_text().strip(),
+            self.cmbXenero.get_active_text() or "",
+            self.chkFalecido.get_active(),
         ]
 
 
 # --- PANTALLA 1: VENTANA PRINCIPAL CON LA TABLA ---
-class FiestraPrincipal(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Exemplo QTableView")
-        self.resize(500, 350)
+class FiestraPrincipal(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("Exemplo QTableView (GTK 4)")
+        self.set_default_size(520, 360)
 
         datos = [
             ["Nome", "Dni", "Xenero", "Falecido"],
@@ -160,32 +248,48 @@ class FiestraPrincipal(QMainWindow):
 
         self.modelo = ModeloTaboa(datos)
 
-        caixaV = QVBoxLayout()
+        caixaV = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        caixaV.set_margin_top(12)
+        caixaV.set_margin_bottom(12)
+        caixaV.set_margin_start(12)
+        caixaV.set_margin_end(12)
 
-        self.tvwTaboa = QTableView()
-        self.tvwTaboa.setModel(self.modelo)
-        caixaV.addWidget(self.tvwTaboa)
+        selection = Gtk.SingleSelection(model=self.modelo.store)
+        self.tvwTaboa = Gtk.ColumnView(model=selection)
+        self.tvwTaboa.set_vexpand(True)
 
-        # Botón para abrir la segunda pantalla
-        self.btnNovo = QPushButton("Engadir Rexistro")
-        self.btnNovo.clicked.connect(self.abrir_formulario)
-        caixaV.addWidget(self.btnNovo)
+        for col_idx in range(self.modelo.columnCount()):
+            self.tvwTaboa.append_column(
+                self.modelo.crear_columna(col_idx, f"Columna {col_idx + 1}")
+            )
 
-        contedor = QWidget()
-        contedor.setLayout(caixaV)
-        self.setCentralWidget(contedor)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(self.tvwTaboa)
+        caixaV.append(scroller)
 
-        self.show()
+        self.btnNovo = Gtk.Button(label="Engadir Rexistro")
+        self.btnNovo.connect("clicked", self.abrir_formulario)
+        caixaV.append(self.btnNovo)
 
-    def abrir_formulario(self):
-        dialogo = FiestraFormulario(self)
-        # .exec() abre la segunda ventana y espera hasta que se cierre
-        if dialogo.exec() == QDialog.DialogCode.Accepted:
-            novos_datos = dialogo.obter_datos()
-            self.modelo.engadir_fila(novos_datos)
+        self.set_child(caixaV)
+
+    def abrir_formulario(self, _boton):
+        dialogo = FiestraFormulario(parent=self, on_aceptar=self.modelo.engadir_fila)
+        dialogo.present()
+
+
+class AplicacionExemplo(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="es.examen.exemplo.gtk4")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = FiestraPrincipal(self)
+        win.present()
 
 
 if __name__ == "__main__":
-    aplicacion = QApplication(sys.argv)
-    fiestra = FiestraPrincipal()
-    aplicacion.exec()
+    aplicacion = AplicacionExemplo()
+    sys.exit(aplicacion.run(sys.argv))

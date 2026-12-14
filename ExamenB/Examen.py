@@ -1,226 +1,216 @@
 import sys
-import math
+import gi
 
-# 1. IMPORTACIONES
-# Qt es necesario para decirle al QSlider si es horizontal o vertical (Qt.Orientation.Horizontal)
-from PyQt6.QtCore import Qt
-# El asterisco (*) importa de golpe todos los widgets (QPushButton, QLabel, QSlider, etc.) sin escribirlos uno a uno
-from PyQt6.QtWidgets import *
-from PyQt6.QtGui import QColor, QPalette
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
 
 
-# 2. LA VENTANA PRINCIPAL
-class VentanaPrincipal(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("ExamenB")  # Título de la ventana
-
-        self.setMinimumSize(100, 100)
-        self.setMaximumSize(1000, 1000)
+class VentanaPrincipal(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("ExamenB (GTK 4)")
+        self.set_default_size(680, 440)
+        self.set_size_request(100, 100)
 
         # Organizador principal de toda la ventana (de arriba a abajo)
-        maia = QVBoxLayout()
+        maia = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        maia.set_margin_top(12)
+        maia.set_margin_bottom(12)
+        maia.set_margin_start(12)
+        maia.set_margin_end(12)
 
         # =========================================================================
         # PANTALLA 0: CONFIGURACIÓN (Formulario principal)
         # =========================================================================
-        conf = QWidget()  # Caja vacía para esta pantalla
-        pantalla_conf = QGridLayout()  # Organizador tipo tabla de Excel
+        pantalla_conf = Gtk.Grid(column_spacing=12, row_spacing=10)
 
         # --- Fila 0 ---
-        self.activada = QLabel("Activada")
-        pantalla_conf.addWidget(self.activada, 0, 0)  # Fila 0, Col 0
+        self.activada = Gtk.Label(label="Activada", xalign=0)
+        pantalla_conf.attach(self.activada, 0, 0, 1, 1)
 
-        self.checkbox = QCheckBox()  # Casilla de verificación
-        pantalla_conf.addWidget(self.checkbox, 0, 1)  # Fila 0, Col 1
+        self.checkbox = Gtk.CheckButton()
+        pantalla_conf.attach(self.checkbox, 1, 0, 1, 1)
 
         # --- Fila 1 ---
-        self.hora_rego = QLabel("Hora de comenzo do rego")
-        pantalla_conf.addWidget(self.hora_rego, 1, 0)  # Fila 1, Col 0
+        self.hora_rego = Gtk.Label(label="Hora de comenzo do rego", xalign=0)
+        pantalla_conf.attach(self.hora_rego, 0, 1, 1, 1)
 
-        self.text = QLineEdit()  # Caja de texto de una línea
-        pantalla_conf.addWidget(self.text, 1, 1)  # Fila 1, Col 1
+        self.text = Gtk.Entry()
+        self.text.set_hexpand(True)
+        pantalla_conf.attach(self.text, 1, 1, 1, 1)
 
-        # --- Bloque derecho: Días en una mini-tabla de 2 columnas ---
-        vertical = QVBoxLayout()  # Organizador vertical para el título "Dias" y la rejilla de checkboxes
+        # --- Bloque derecho: Días en una mini-tabla de 2 columnas + Aceptar ---
+        vertical = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
-        dias = QLabel("Dias")
-        vertical.addWidget(dias)
+        dias = Gtk.Label(label="Dias", xalign=0)
+        vertical.append(dias)
 
-        verticalGrid = QGridLayout()  # Mini-tabla dentro de la tabla grande para poner los días en 2 columnas
+        verticalGrid = Gtk.Grid(column_spacing=10, row_spacing=4)
 
-        self.checkboxL = QCheckBox("Lunes")
-        self.checkboxM = QCheckBox("Martes")
-        self.checkboxX = QCheckBox("Miercoles")
-        self.checkboxJ = QCheckBox("Jueves")
-        self.checkboxV = QCheckBox("Viernes")
-        self.checkboxS = QCheckBox("Sabado")
-        self.checkboxD = QCheckBox("Domingo")
+        self.checkboxL = Gtk.CheckButton(label="Lunes")
+        self.checkboxM = Gtk.CheckButton(label="Martes")
+        self.checkboxX = Gtk.CheckButton(label="Miercoles")
+        self.checkboxJ = Gtk.CheckButton(label="Jueves")
+        self.checkboxV = Gtk.CheckButton(label="Viernes")
+        self.checkboxS = Gtk.CheckButton(label="Sabado")
+        self.checkboxD = Gtk.CheckButton(label="Domingo")
 
-        # Colocamos los días en 2 columnas (0 y 1) y 4 filas (0, 1, 2, 3)
-        verticalGrid.addWidget(self.checkboxL, 0, 0)
-        verticalGrid.addWidget(self.checkboxM, 0, 1)
-        verticalGrid.addWidget(self.checkboxX, 1, 0)
-        verticalGrid.addWidget(self.checkboxJ, 1, 1)
-        verticalGrid.addWidget(self.checkboxV, 2, 0)
-        verticalGrid.addWidget(self.checkboxS, 2, 1)
-        verticalGrid.addWidget(self.checkboxD, 3, 0)
+        verticalGrid.attach(self.checkboxL, 0, 0, 1, 1)
+        verticalGrid.attach(self.checkboxM, 1, 0, 1, 1)
+        verticalGrid.attach(self.checkboxX, 0, 1, 1, 1)
+        verticalGrid.attach(self.checkboxJ, 1, 1, 1, 1)
+        verticalGrid.attach(self.checkboxV, 0, 2, 1, 1)
+        verticalGrid.attach(self.checkboxS, 1, 2, 1, 1)
+        verticalGrid.attach(self.checkboxD, 0, 3, 1, 1)
 
-        vertical.addLayout(verticalGrid)  # Metemos la mini-tabla dentro del bloque vertical
+        vertical.append(verticalGrid)
 
-        self.aceptar = QPushButton("Aceptar")
-        vertical.addWidget(self.aceptar)
+        self.aceptar = Gtk.Button(label="Aceptar")
+        vertical.append(self.aceptar)
 
-        # Metemos todo el bloque derecho en la Fila 2, Columna 3 de la tabla principal
-        pantalla_conf.addLayout(vertical, 2, 3)
+        pantalla_conf.attach(vertical, 3, 2, 1, 3)
 
-        # --- Fila 2 (Izquierda): Barra deslizante (QSlider) en vez de ruleta (QDial) ---
-        self.duracion_rego = QLabel("Duracion Rego 0")
-        pantalla_conf.addWidget(self.duracion_rego, 2, 0)  # Fila 2, Col 0
+        # --- Fila 2 (Izquierda): Barra deslizante (Gtk.Scale horizontal) ---
+        self.duracion_rego = Gtk.Label(label="Duracion Rego 0", xalign=0)
+        pantalla_conf.attach(self.duracion_rego, 0, 2, 1, 1)
 
-        # DIFERENCIA CON EXAMEN A: Aquí usa QSlider horizontal en lugar de QDial
-        self.slide = QSlider(Qt.Orientation.Horizontal)
-        self.slide.setRange(0, 600)  # Valores posibles de la barra: de 0 a 600
-        pantalla_conf.addWidget(self.slide, 2, 1)  # Fila 2, Col 1
+        adj = Gtk.Adjustment(value=0, lower=0, upper=600, step_increment=1, page_increment=10, page_size=0)
+        self.slide = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
+        self.slide.set_digits(0)
+        self.slide.set_hexpand(True)
+        pantalla_conf.attach(self.slide, 1, 2, 1, 1)
 
         # --- Fila 3 y 4: Opciones y Desplegable ---
-        self.opcions = QLabel("Opcions")
-        pantalla_conf.addWidget(self.opcions, 3, 0)  # Fila 3, Col 0
+        self.opcions = Gtk.Label(label="Opcions", xalign=0)
+        pantalla_conf.attach(self.opcions, 0, 3, 1, 1)
 
-        horizontal = QHBoxLayout()  # Fila horizontal para el desplegable y los 2 checkboxes
+        horizontal = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
 
-        self.antixiada = QCheckBox("Antixiada")
-        self.chuvia = QCheckBox("Chuvia")
+        self.antixiada = Gtk.CheckButton(label="Antixiada")
+        self.chuvia = Gtk.CheckButton(label="Chuvia")
 
-        # DIFERENCIA CON EXAMEN A: Aquí "Semanal" y "Diario" van en un desplegable (QComboBox) en vez de RadioButtons
-        self.dropMenu = QComboBox()
-        self.dropMenu.addItems(["Semanal", "Diario"])  # Índice 0 = "Semanal", Índice 1 = "Diario"
-        self.dropMenu.setCurrentIndex(0)  # Empieza seleccionando "Semanal"
+        self.dropMenu = Gtk.ComboBoxText()
+        self.dropMenu.append_text("Semanal")
+        self.dropMenu.append_text("Diario")
+        self.dropMenu.set_active(0)
 
-        horizontal.addWidget(self.dropMenu)
-        horizontal.addWidget(self.antixiada)
-        horizontal.addWidget(self.chuvia)
+        horizontal.append(self.dropMenu)
+        horizontal.append(self.antixiada)
+        horizontal.append(self.chuvia)
 
-        # Metemos la fila horizontal en Fila 4, Col 0, ocupando 1 fila y 3 columnas
-        pantalla_conf.addLayout(horizontal, 4, 0, 1, 3)
-
-        # Coloca el botón Aceptar en la Fila 5, Columna 2
-        pantalla_conf.addWidget(self.aceptar, 5, 2)
-
-        # Cerramos la pantalla 0
-        conf.setLayout(pantalla_conf)
+        pantalla_conf.attach(horizontal, 0, 4, 3, 1)
 
         # =========================================================================
         # PANTALLA 1: ZOA 2
         # =========================================================================
-        zoa = QWidget()
-        pantalla_zoa = QGridLayout()
-        etiqueta = QLabel("Etiqueta")
-        pantalla_zoa.addWidget(etiqueta, 0, 0)
-        zoa.setLayout(pantalla_zoa)
+        pantalla_zoa = Gtk.Grid(column_spacing=10, row_spacing=10)
+        etiqueta = Gtk.Label(label="Etiqueta", xalign=0)
+        pantalla_zoa.attach(etiqueta, 0, 0, 1, 1)
 
         # =========================================================================
         # PANTALLA 2: CONSOLA
         # =========================================================================
-        consola = QWidget()
-        pantalla_consola = QGridLayout()
-        self.texto = QTextEdit()  # Caja de texto multilínea para mostrar mensajes
-        pantalla_consola.addWidget(self.texto, 0, 0)
-        consola.setLayout(pantalla_consola)
+        pantalla_consola = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pantalla_consola.set_vexpand(True)
+
+        self.texto = Gtk.TextView()
+        self.texto.set_editable(True)
+        self.texto.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.texto.set_vexpand(True)
+        self.buffer_consola = self.texto.get_buffer()
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_vexpand(True)
+        scroller.set_child(self.texto)
+        pantalla_consola.append(scroller)
 
         # =========================================================================
-        # BOTONES INFERIORES DE NAVEGACIÓN (DIFERENCIA CLAVE CON EXAMEN A)
+        # BARAJA DE PANTALLAS (Gtk.Stack) Y BOTONES INFERIORES
         # =========================================================================
-        # En el Examen A se cambiaba de pantalla con un QComboBox arriba.
-        # Aquí se cambia de pantalla con 3 QPushButton abajo.
-        botones = QHBoxLayout()
-        self.conf1 = QPushButton("Configuracion 1")
-        self.conf2 = QPushButton("Configuracion 2")
-        self.console = QPushButton("Consola")
+        self.tarxetas = Gtk.Stack()
+        self.tarxetas.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.tarxetas.add_named(pantalla_conf, "conf")
+        self.tarxetas.add_named(pantalla_zoa, "zoa")
+        self.tarxetas.add_named(pantalla_consola, "consola")
+        self.tarxetas.set_vexpand(True)
+        self.tarxetas.set_visible_child_name("conf")
 
-        botones.addWidget(self.conf1)
-        botones.addWidget(self.conf2)
-        botones.addWidget(self.console)
+        botones = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.conf1 = Gtk.Button(label="Configuracion 1")
+        self.conf2 = Gtk.Button(label="Configuracion 2")
+        self.console = Gtk.Button(label="Consola")
 
-        # Conectamos cada botón a su función para cambiar de tarjeta
-        self.conf1.clicked.connect(self.mostrarConf1)
-        self.conf2.clicked.connect(self.mostrarConf2)
-        self.console.clicked.connect(self.mostrarConsola)
+        for btn in (self.conf1, self.conf2, self.console):
+            btn.set_hexpand(True)
+            botones.append(btn)
 
-        # =========================================================================
-        # BARAJA DE PANTALLAS (QStackedLayout) Y MONTAJE FINAL
-        # =========================================================================
-        self.tarxetas = QStackedLayout()
-        self.tarxetas.addWidget(conf)     # Índice 0
-        self.tarxetas.addWidget(zoa)      # Índice 1
-        self.tarxetas.addWidget(consola)  # Índice 2
-
-        # En 'maia' ponemos primero las pantallas arriba y luego la fila de botones abajo
-        maia.addLayout(self.tarxetas)
-        maia.addLayout(botones)
-
-        # OBLIGATORIO en QMainWindow: meter 'maia' en un QWidget central
-        contenedor = QWidget()
-        contenedor.setLayout(maia)
-        self.setCentralWidget(contenedor)
+        maia.append(self.tarxetas)
+        maia.append(botones)
+        self.set_child(maia)
 
         # =========================================================================
-        # CONEXIÓN DE EVENTOS (La lógica del programa)
+        # CONEXIÓN DE EVENTOS
         # =========================================================================
-        # 1. Al cambiar el checkbox 'Activada', escribe en la consola
-        self.checkbox.stateChanged.connect(self.printActivada)
+        self.conf1.connect("clicked", self.mostrarConf1)
+        self.conf2.connect("clicked", self.mostrarConf2)
+        self.console.connect("clicked", self.mostrarConsola)
 
-        # 2. Al mover la barra deslizante, actualiza el texto de duración
-        self.slide.valueChanged.connect(self.textoRego)
+        self.checkbox.connect("toggled", self.printActivada)
+        self.slide.connect("value-changed", self.textoRego)
+        self.dropMenu.connect("changed", self._on_dropmenu_changed)
 
-        # 3. Al cambiar el desplegable ("Semanal" / "Diario"), bloquea o desbloquea los días
-        self.dropMenu.currentIndexChanged.connect(self.bloquear)
+        # Estado inicial según dropMenu en índice 0 ("Semanal")
+        self.bloquear(self.dropMenu.get_active())
 
-    # =============================================================================
-    # FUNCIONES
-    # =============================================================================
+    def _append_consola(self, texto_a_anadir):
+        inicio, fin = self.buffer_consola.get_bounds()
+        contenido_actual = self.buffer_consola.get_text(inicio, fin, True)
+        self.buffer_consola.set_text(contenido_actual + texto_a_anadir)
 
-    # Escribe "Zoa activada" en la consola sin borrar lo que había antes
-    def printActivada(self):
-        self.texto.setText(self.texto.toPlainText() + "Zoa activada\n")
+    def printActivada(self, _check_btn):
+        self._append_consola("Zoa activada\n")
 
-    # Recibe el número actual del QSlider (estado) y actualiza la etiqueta
-    def textoRego(self, estado):
-        self.duracion_rego.setText("Duracion Rego " + str(estado))
+    def textoRego(self, scale):
+        estado = int(round(scale.get_value()))
+        self.duracion_rego.set_text("Duracion Rego " + str(estado))
 
-    # Bloquea los checkboxes de los días si se elige la opción 0 ("Semanal") y los activa si se elige "Diario"
+    def _on_dropmenu_changed(self, combo):
+        self.bloquear(combo.get_active())
+
     def bloquear(self, index):
-        if index == 0:  # 0 es la primera opción del QComboBox ("Semanal")
-            self.checkboxL.setEnabled(False)
-            self.checkboxM.setEnabled(False)
-            self.checkboxX.setEnabled(False)
-            self.checkboxJ.setEnabled(False)
-            self.checkboxV.setEnabled(False)
-            self.checkboxS.setEnabled(False)
-            self.checkboxD.setEnabled(False)
-        else:           # Cualquier otra opción (1 = "Diario") los vuelve a activar
-            self.checkboxL.setEnabled(True)
-            self.checkboxM.setEnabled(True)
-            self.checkboxX.setEnabled(True)
-            self.checkboxJ.setEnabled(True)
-            self.checkboxV.setEnabled(True)
-            self.checkboxS.setEnabled(True)
-            self.checkboxD.setEnabled(True)
+        habilitado = index != 0
+        for chk in (
+            self.checkboxL,
+            self.checkboxM,
+            self.checkboxX,
+            self.checkboxJ,
+            self.checkboxV,
+            self.checkboxS,
+            self.checkboxD,
+        ):
+            chk.set_sensitive(habilitado)
 
-    # Funciones de los 3 botones de abajo para cambiar la pantalla visible del QStackedLayout
-    def mostrarConf1(self):
-        self.tarxetas.setCurrentIndex(0)  # Muestra 'conf'
+    def mostrarConf1(self, _boton):
+        self.tarxetas.set_visible_child_name("conf")
 
-    def mostrarConf2(self):
-        self.tarxetas.setCurrentIndex(1)  # Muestra 'zoa'
+    def mostrarConf2(self, _boton):
+        self.tarxetas.set_visible_child_name("zoa")
 
-    def mostrarConsola(self):
-        self.tarxetas.setCurrentIndex(2)  # Muestra 'consola'
+    def mostrarConsola(self, _boton):
+        self.tarxetas.set_visible_child_name("consola")
 
 
-# 3. ARRANQUE DEL PROGRAMA
-if __name__ == '__main__':
-    app = QApplication(sys.argv)
-    window = VentanaPrincipal()
-    window.show()
-    sys.exit(app.exec())
+class AplicacionExamenB(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="es.examen.examenb.gtk4")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = VentanaPrincipal(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    app = AplicacionExamenB()
+    sys.exit(app.run(sys.argv))

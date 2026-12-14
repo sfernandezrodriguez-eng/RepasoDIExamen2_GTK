@@ -1,55 +1,69 @@
 import sys
-from PyQt6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
-                             QHBoxLayout, QCheckBox, QPushButton, QComboBox, QStackedLayout)
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk
 
 
-class VentanaPrincipal(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Ejemplo ComboBox + Layouts")
+class VentanaPrincipal(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app)
+        self.set_title("Ejemplo ComboBox + Layouts (GTK 4)")
 
         # 1. LAYOUT PRINCIPAL (Vertical: arriba el ComboBox, abajo las pantallas)
-        layout_principal = QVBoxLayout()
+        layout_principal = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        layout_principal.set_margin_top(10)
+        layout_principal.set_margin_bottom(10)
+        layout_principal.set_margin_start(10)
+        layout_principal.set_margin_end(10)
 
         # Crear el desplegable
-        self.combo = QComboBox()
-        self.combo.addItems(["Pantalla Checkboxes", "Pantalla Botones"])
-        layout_principal.addWidget(self.combo)
+        self.combo = Gtk.ComboBoxText()
+        self.combo.append_text("Pantalla Checkboxes")
+        self.combo.append_text("Pantalla Botones")
+        self.combo.set_active(0)
+        layout_principal.append(self.combo)
 
-        # 2. PANTALLA 1 (Layout vertical dentro de un QWidget)
-        layout_pantalla1 = QVBoxLayout()
-        layout_pantalla1.addWidget(QCheckBox("Opción A"))
-        layout_pantalla1.addWidget(QCheckBox("Opción B"))
+        # 2. PANTALLA 1 (Layout vertical con CheckButtons)
+        pantalla1 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pantalla1.append(Gtk.CheckButton(label="Opción A"))
+        pantalla1.append(Gtk.CheckButton(label="Opción B"))
 
-        pantalla1 = QWidget()
-        pantalla1.setLayout(layout_pantalla1)
+        # 3. PANTALLA 2 (Layout horizontal con Buttons)
+        pantalla2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        pantalla2.append(Gtk.Button(label="Botón 1"))
+        pantalla2.append(Gtk.Button(label="Botón 2"))
 
-        # 3. PANTALLA 2 (Layout horizontal dentro de otro QWidget)
-        layout_pantalla2 = QHBoxLayout()
-        layout_pantalla2.addWidget(QPushButton("Botón 1"))
-        layout_pantalla2.addWidget(QPushButton("Botón 2"))
+        # 4. BARAJA DE PANTALLAS (Gtk.Stack)
+        self.baraja = Gtk.Stack()
+        self.baraja.set_transition_type(Gtk.StackTransitionType.SLIDE_LEFT_RIGHT)
+        self.baraja.add_named(pantalla1, "pantalla1")
+        self.baraja.add_named(pantalla2, "pantalla2")
+        self.baraja.set_visible_child_name("pantalla1")
 
-        pantalla2 = QWidget()
-        pantalla2.setLayout(layout_pantalla2)
-
-        # 4. BARAJA DE PANTALLAS (Apila los QWidget uno encima de otro)
-        self.baraja = QStackedLayout()
-        self.baraja.addWidget(pantalla1)  # Índice 0
-        self.baraja.addWidget(pantalla2)  # Índice 1
-
-        layout_principal.addLayout(self.baraja)
+        layout_principal.append(self.baraja)
 
         # 5. CONECTAR EL COMBOBOX CON LA BARAJA
-        self.combo.currentIndexChanged.connect(self.baraja.setCurrentIndex)
+        self.combo.connect("changed", self._on_combo_cambiado)
 
-        # OBLIGATORIO en QMainWindow: widget central
-        contenedor = QWidget()
-        contenedor.setLayout(layout_principal)
-        self.setCentralWidget(contenedor)
+        self.set_child(layout_principal)
+
+    def _on_combo_cambiado(self, combo):
+        idx = combo.get_active()
+        self.baraja.set_visible_child_name("pantalla1" if idx == 0 else "pantalla2")
 
 
-if __name__ == '__main__':
-    app = QApplication(sys.argv)
-    window = VentanaPrincipal()
-    window.show()
-    sys.exit(app.exec())
+class AplicacionComboLayouts(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="es.examen.combolayouts.gtk4")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = VentanaPrincipal(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    app = AplicacionComboLayouts()
+    sys.exit(app.run(sys.argv))
